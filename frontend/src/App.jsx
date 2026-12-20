@@ -59,9 +59,8 @@ function App() {
           <Route path="/register" element={<Register />} />
           <Route path="/forgot-password" element={<ForgotPassword />} />
         </Routes>
-        <DisclaimerBanner />
       </div>
-    );
+  );
   }
 
   // Logged in -> role-based dashboard
