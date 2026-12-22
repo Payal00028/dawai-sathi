@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Upload, Camera, FileText, ShieldCheck, AlertTriangle, Info, RotateCcw, Plus, CheckCircle, ArrowRight, Loader2, Save, ArrowLeft, Image as ImageIcon, Scan, Zap, Crop, Enhance } from 'lucide-react';
+import { Upload, Camera, FileText, ShieldCheck, AlertTriangle, Info, RotateCcw, Plus, CheckCircle, ArrowRight, Loader2, Save, ArrowLeft, Scanner } from 'lucide-react';
 import { medicineService } from '../services/medicineService';
 import { memberService } from '../services/memberService';
 import { useAuth } from '../contexts/AuthContext';
@@ -11,12 +11,12 @@ function generateUUID() {
   }
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
     const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r & 0x3 | 0x8 : r & 0x3;
+    const v = c === 'x' ? r & 0x3 : r & 0x8;
     return v.toString(16);
   });
 }
 
-// ---------- Image preprocessing helpers (client-side) ----------
+// ---------- Image preprocessing helpers ----------
 function loadImage(file) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -35,12 +35,10 @@ async function preprocessImageClient(file, options) {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
 
-  // Auto-rotate based on EXIF orientation (simple heuristic: landscape/portrait)
-  // For full EXIF rotation, you'd need a library like exif-js
   let { width, height } = img;
 
-  // Auto-rotate: if width < height and it looks like landscape text, rotate
   if (options.autoRotate && width < height) {
+    canvas.width = height;
     canvas.width = height;
     canvas.height = width;
     ctx.translate(height, width);
@@ -50,7 +48,6 @@ async function preprocessImageClient(file, options) {
     canvas.height = height;
   }
 
-  // Apply enhancements
   if (options.enhanceContrast) {
     ctx.filter = 'contrast(1.2) saturate(1.1)';
   }
@@ -59,7 +56,7 @@ async function preprocessImageClient(file, options) {
   }
 
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-  ctx.filter = 'none'; // reset for subsequent drawings
+  ctx.filter = 'none';
 
   const blob = await canvasToBlob(canvas);
   return blob;
@@ -132,7 +129,6 @@ export default function UploadScan() {
     setOcrProgress(0);
     setError(null);
     try {
-      // Step 1: Client-side preprocessing (optional)
       let processedFile = file;
       if (preprocessingOptions.autoRotate || preprocessingOptions.enhanceContrast || preprocessingOptions.sharpen) {
         setOcrProgress(15);
@@ -140,7 +136,6 @@ export default function UploadScan() {
         processedFile = new File([processedBlob], file.name, { type: 'image/jpeg' });
       }
 
-      // Step 2: Send to backend for AI extraction
       const imageBase64 = await fileToBase64(processedFile);
       const result = await medicineService.extract(imageBase64, {
         memberId: selectedMemberId,
@@ -148,9 +143,9 @@ export default function UploadScan() {
       });
 
       const extractedMedicines = result.medicines || [];
-      const ocrText = result.ocrText || '';
+      const ocrTextResult = result.ocrText || '';
 
-      setOcrText(ocrText);
+      setOcrText(ocrTextResult);
       setOcrProgress(100);
 
       if (extractedMedicines.length === 0) {
@@ -325,10 +320,6 @@ export default function UploadScan() {
     }
   };
 
-  const handleManualChange = (field, value) => {
-    setManualMedicine((prev) => ({ ...prev, [field]: value }));
-  };
-
   const handlePreprocessingChange = (field, value) => {
     setPreprocessingOptions((prev) => ({ ...prev, [field]: value }));
   };
@@ -345,8 +336,8 @@ export default function UploadScan() {
       {step === 'upload' && (
         <div className="medical-card p-8">
           <div className="flex items-center gap-2 mb-6">
-            <div className="w-12 h-12 bg-dawa-100 rounded-xl flex items-center justify-center text-dawa-600">
-              <Upload className="w-5 h-5" />
+            <div className="w-12 h-12 bg-dawa-600 rounded-xl flex items-center justify-center text-white font-bold text-2xl">
+              DS
             </div>
             <div>
               <h1 className="text-2xl font-bold text-gray-900">Prescription Scanner</h1>
@@ -354,7 +345,6 @@ export default function UploadScan() {
             </div>
           </div>
 
-          {/* Preprocessing Options */}
           <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 mb-6">
             <h3 className="text-sm font-medium text-gray-700 mb-3">Image Preprocessing</h3>
             <div className="flex gap-4">
@@ -411,7 +401,7 @@ export default function UploadScan() {
                       <RotateCcw className="w-4 h-4" /> Retake
                     </button>
                     <button type="button" onClick={(e) => { e.stopPropagation(); handleScan(); }} className="btn-primary flex items-center gap-2">
-                      <Scan className="w-4 h-4" /> Scan with AI
+                      <Scanner className="w-4 h-4" /> Scan with AI
                     </button>
                   </div>
                 </div>
@@ -447,7 +437,7 @@ export default function UploadScan() {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-2xl font-bold text-gray-900">Extracted Medicines ({medicines.length})</h1>
-              <p className="text-gray-600">Review each medicine before scheduling</p>
+              <p className="text-gray-600 mb-8 max-w-lg mx-auto">Review each medicine before scheduling</p>
             </div>
             <span className={`px-3 py-1 rounded-full text-xs font-medium ${needsReview ? 'bg-amber-100 text-amber-700 border border-amber-200' : 'bg-green-100 text-green-700 border border-green-200'}`}>
               {needsReview ? '⚠ Review Required' : '✅ Ready to Schedule'}
@@ -479,35 +469,77 @@ export default function UploadScan() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Medicine Name</label>
-                    <input type="text" className="input-field text-sm" value={med.medicineName} onChange={(e) => handleMedicineChange(index, 'medicineName', e.target.value)} />
+                    <input
+                      type="text"
+                      className="input-field text-sm"
+                      value={med.medicineName}
+                      onChange={(e) => handleMedicineChange(index, 'medicineName', e.target.value)}
+                    />
                   </div>
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Strength</label>
-                    <input type="text" className="input-field text-sm" value={med.strength} onChange={(e) => handleMedicineChange(index, 'strength', e.target.value)} />
+                    <input
+                      type="text"
+                      className="input-field text-sm"
+                      value={med.strength}
+                      onChange={(e) => handleMedicineChange(index, 'strength', e.target.value)}
+                    />
                   </div>
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Dosage Form</label>
-                    <input type="text" className="input-field text-sm" value={med.dosageForm} onChange={(e) => handleMedicineChange(index, 'dosageForm', e.target.value)} />
+                    <input
+                      type="text"
+                      className="input-field text-sm"
+                      value={med.dosageForm}
+                      onChange={(e) => handleMedicineChange(index, 'dosageForm', e.target.value)}
+                    />
                   </div>
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Frequency</label>
-                    <input type="text" className="input-field text-sm" value={med.frequency} onChange={(e) => handleMedicineChange(index, 'frequency', e.target.value)} />
+                    <input
+                      type="text"
+                      className="input-field text-sm"
+                      value={med.frequency}
+                      onChange={(e) => handleMedicineChange(index, 'frequency', e.target.value)}
+                    />
                   </div>
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Times of Day</label>
-                    <input type="text" className="input-field text-sm" value={med.timesOfDay.join(', ')} onChange={(e) => handleTimesOfDayChange(index, e.target.value)} placeholder="e.g., 08:00, 20:00" />
+                    <input
+                      type="text"
+                      className="input-field text-sm"
+                      value={med.timesOfDay.join(', ')}
+                      onChange={(e) => handleTimesOfDayChange(index, e.target.value)}
+                      placeholder="e.g., 08:00, 20:00"
+                    />
                   </div>
                   <div className="space-y-2 md:col-span-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Duration</label>
-                    <input type="text" className="input-field text-sm" value={med.duration} onChange={(e) => handleMedicineChange(index, 'duration', e.target.value)} />
+                    <input
+                      type="text"
+                      className="input-field text-sm"
+                      value={med.duration}
+                      onChange={(e) => handleMedicineChange(index, 'duration', e.target.value)}
+                    />
                   </div>
                   <div className="space-y-2 md:col-span-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Instructions</label>
-                    <input type="text" className="input-field text-sm" value={med.instructions} onChange={(e) => handleMedicineChange(index, 'instructions', e.target.value)} />
+                    <input
+                      type="text"
+                      className="input-field text-sm"
+                      value={med.instructions}
+                      onChange={(e) => handleMedicineChange(index, 'instructions', e.target.value)}
+                    />
                   </div>
                   <div className="space-y-2 md:col-span-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Active Ingredients</label>
-                    <input type="text" className="input-field text-sm" value={med.activeIngredients.join(', ')} onChange={(e) => handleActiveIngredientsChange(index, e.target.value)} placeholder="Comma-separated" />
+                    <input
+                      type="text"
+                      className="input-field text-sm"
+                      value={med.activeIngredients.join(', ')}
+                      onChange={(e) => handleActiveIngredientsChange(index, e.target.value)}
+                      placeholder="Comma-separated"
+                    />
                   </div>
                 </div>
 
@@ -539,10 +571,16 @@ export default function UploadScan() {
             {members.length > 0 && (
               <div className="flex items-center gap-3">
                 <label className="text-sm font-medium text-gray-700">Give medicine to:</label>
-                <select value={selectedMemberId} onChange={(e) => setSelectedMemberId(e.target.value)} className="input-field text-sm">
+                <select
+                  value={selectedMemberId}
+                  onChange={(e) => setSelectedMemberId(e.target.value)}
+                  className="input-field text-sm"
+                >
                   <option value="">Select member</option>
                   {members.map((m) => (
-                    <option key={m.memberId || m.id} value={m.memberId || m.id}>{m.name || 'Member'}</option>
+                    <option key={m.memberId || m.id} value={m.memberId || m.id}>
+                      {m.name || 'Member'}
+                    </option>
                   ))}
                 </select>
               </div>
@@ -551,7 +589,13 @@ export default function UploadScan() {
               <RotateCcw className="w-4 h-4" /> Rescan
             </button>
             <button onClick={handleConfirmAll} disabled={scanning} className="btn-primary flex items-center gap-2 disabled:opacity-60">
-              {scanning ? <>Saving...</> : <>Confirm & Schedule Reminders</>}
+              {scanning ? (
+                <>Saving...</>
+              ) : (
+                <>
+                  <ShieldCheck className="w-4 h-4" /> Confirm All & Schedule
+                </>
+              )}
             </button>
           </div>
         </div>
