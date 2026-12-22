@@ -317,6 +317,3 @@ export function useAuth() {
   }
   return context;
 }
- 
- / /   P r o d u c t i o n   l o g i n   f i x :   a u t o - r e g i s t e r   a n d   w r o n g - p a s s w o r d   h a n d l i n g  
- 
