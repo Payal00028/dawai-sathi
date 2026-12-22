@@ -1,0 +1,78 @@
+type Household @model @auth(rules: [{ allow: owner }]) {
+  id: ID!
+  name: String!
+  ownerUserId: String!
+  createdAt: AWSDateTime!
+  updatedAt: AWSDateTime!
+  settings: JSON
+  members: [Member] @hasMany
+  medicines: [Medicine] @hasMany
+  alerts: [Alert] @hasMany
+}
+
+type Member @model @auth(rules: [{ allow: owner }]) {
+  id: ID!
+  householdID: ID! @index(name: "byHousehold", queryField: "membersByHousehold")
+  name: String!
+  age: Int
+  role: String # child | adult | elder
+  language: String # en | hi
+  avatarS3Key: String
+  elderMode: Boolean
+  createdAt: AWSDateTime!
+  medicines: [Medicine] @hasMany
+  doses: [Dose] @hasMany
+  alerts: [Alert] @hasMany
+}
+
+type Medicine @model @auth(rules: [{ allow: owner }]) {
+  id: ID!
+  memberID: ID! @index(name: "byMember", queryField: "medicinesByMember")
+  householdID: ID! @index(name: "byHousehold", queryField: "medicinesByHousehold")
+  name: String!
+  brandName: String
+  strength: String
+  dosageForm: String
+  activeIngredients: [String]
+  frequency: String
+  timesOfDay: [String]
+  duration: String
+  instructions: String
+  imageS3Key: String
+  textractRawText: String
+  bedrockExtraction: JSON
+  confidenceScores: JSON
+  fieldFlags: JSON
+  status: String # pending_review | confirmed | rejected
+  confirmedBy: String
+  confirmedAt: AWSDateTime
+  createdAt: AWSDateTime!
+  doses: [Dose] @hasMany
+}
+
+type Dose @model @auth(rules: [{ allow: owner }]) {
+  id: ID!
+  medicineID: ID! @index(name: "byMedicine", queryField: "dosesByMedicine")
+  memberID: ID! @index(name: "byMember", queryField: "dosesByMember")
+  householdID: ID!
+  scheduledTime: AWSDateTime! @index(name: "byScheduledTime", queryField: "dosesByScheduledTime")
+  status: String! @index(name: "byStatus", queryField: "dosesByStatus") # scheduled | taken | missed | skipped
+  takenAt: AWSDateTime
+  reminderSentAt: AWSDateTime
+  escalatedAt: AWSDateTime
+  notificationChannel: String # email | sms (mocked)
+  createdAt: AWSDateTime!
+}
+
+type Alert @model @auth(rules: [{ allow: owner }]) {
+  id: ID!
+  memberID: ID! @index(name: "byMember", queryField: "alertsByMember")
+  householdID: ID! @index(name: "byHousehold", queryField: "alertsByHousehold")
+  doseID: ID
+  type: String! # missed_dose | duplicate_ingredient | low_confidence | ocr_failure
+  message: String!
+  channel: String # email | sns
+  status: String! @index(name: "byStatus", queryField: "alertsByStatus") # sent | acknowledged | resolved
+  createdAt: AWSDateTime!
+  resolvedAt: AWSDateTime
+}

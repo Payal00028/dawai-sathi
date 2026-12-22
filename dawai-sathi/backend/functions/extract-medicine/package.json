@@ -1,0 +1,5 @@
+{
+  "name": "dawai-sathi-extract-medicine",
+  "version": "1.0.0",
+  "description": "Textract + Bedrock extraction Lambda"
+}
