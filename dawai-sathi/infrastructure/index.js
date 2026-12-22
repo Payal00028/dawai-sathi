@@ -37,6 +37,15 @@ class DawaiSaathiStack extends Stack {
     });
 
     // ============================================================
+    // S3 Bucket for preprocessed medicine photos
+    // ============================================================
+    const processedPhotosBucket = new Bucket(this, "ProcessedPhotosBucket", {
+      bucketName: `dawai-sathi-photos-processed-${this.account}`,
+      blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+
+    // ============================================================
     // SNS Topic for reminders (email / mocked SMS)
     // ============================================================
     const remindersTopic = new Topic(this, "RemindersTopic", {
@@ -258,11 +267,13 @@ class DawaiSaathiStack extends Stack {
       environment: {
         MEDICINES_TABLE: medicinesTable.tableName,
         PHOTOS_BUCKET: photosBucket.bucketName,
+        PROCESSED_PHOTOS_BUCKET: processedPhotosBucket.bucketName,
         GEMINI_API_KEY: process.env.GEMINI_API_KEY,
         GEMINI_MODEL: "gemini-2.0-flash-exp",
       },
     });
     photosBucket.grantRead(extractMedicineFn);
+    processedPhotosBucket.grantReadWrite(extractMedicineFn);
 
     // confirm-medicine
     const confirmMedicineFn = new Function(this, "ConfirmMedicineFn", {
@@ -487,6 +498,7 @@ class DawaiSaathiStack extends Stack {
     new CfnOutput(this, "UserPoolId", { value: userPool.userPoolId });
     new CfnOutput(this, "UserPoolClientId", { value: userPoolClient.userPoolClientId });
     new CfnOutput(this, "PhotosBucketName", { value: photosBucket.bucketName });
+    new CfnOutput(this, "ProcessedPhotosBucketName", { value: processedPhotosBucket.bucketName });
     new CfnOutput(this, "RemindersTopicArn", { value: remindersTopic.topicArn });
     new CfnOutput(this, "SchedulerRoleArn", { value: schedulerRole.roleArn });
     new CfnOutput(this, "EscalationStateMachineArn", { value: escalationStateMachine.stateMachineArn });

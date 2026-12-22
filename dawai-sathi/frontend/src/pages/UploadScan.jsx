@@ -1,11 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Upload, Camera, FileText, ShieldCheck, AlertTriangle, Info, RotateCcw, Plus, CheckCircle, ArrowRight, Loader2, Save, ArrowLeft } from 'lucide-react';
+import { Upload, Camera, FileText, ShieldCheck, AlertTriangle, Info, RotateCcw, Plus, CheckCircle, ArrowRight, Loader2, Save, ArrowLeft, Image as ImageIcon, Scan, Zap, Crop, Enhance } from 'lucide-react';
 import { medicineService } from '../services/medicineService';
 import { memberService } from '../services/memberService';
 import { useAuth } from '../contexts/AuthContext';
-
-import Tesseract from 'tesseract.js';
 
 function generateUUID() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -13,217 +11,60 @@ function generateUUID() {
   }
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
     const r = (Math.random() * 16) | 0;
-    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    const v = c === 'x' ? r & 0x3 | 0x8 : r & 0x3;
     return v.toString(16);
   });
 }
 
-// ---------- Header/footer detection ----------
-function isHeaderOrFooterLine(line) {
-  const lower = line.toLowerCase().trim();
-  if (lower.length < 2) return true;
-
-  const headerPatterns = [
-    /hospital/i, /health care/i, /wellness drive/i, /bengaluru/i,
-    /www\./i, /patientname/i, /patientid/i, /age\s*\//i, /gender/i,
-    /doctor:/i, /dr\./i, /speciality/i, /date:/i, /prescription/i,
-    /important instructions/i, /take medicines/i, /do not skip/i,
-    /consult your doctor/i, /side effects/i, /take care/i,
-    /mbbs/i, /md\s*\(/i, /general medicine/i, /mbbs/i,
-    /^\s*[\d\s°=\-*()|]+\s*$/,
-    /^\s*[qcds]?\s*[\d°=\-*|]+\s*$/,
-    /^\s*\(?\s*[ivx]+\s*\)?\s*$/,
-    /^\s*\*\s*\*\s*$/,
-  ];
-  return headerPatterns.some((p) => p.test(lower));
+// ---------- Image preprocessing helpers (client-side) ----------
+function loadImage(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = URL.createObjectURL(file);
+  });
 }
 
-// ---------- Medicine segmentation ----------
-function extractMedicinesFromOCR(ocrText) {
-  const lines = ocrText.split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
-  const medicineLines = lines.filter((l) => !isHeaderOrFooterLine(l));
-
-  const medicines = [];
-  let currentMed = null;
-
-  const medicineStartPatterns = [
-    /^\d+\.\s/,
-    /^[A-Z][a-z]+(\s+[A-Z][a-z]+)*\s+\d+\s*(mg|ml|mcg|g)/i,
-    /^[A-Z][a-z]+(\s+[A-Z][a-z]+)*\s+\d+mg/i,
-    /^vitamin/i,
-  ];
-
-  for (const line of medicineLines) {
-    const isNewMedicine = medicineStartPatterns.some((p) => p.test(line));
-
-    if (isNewMedicine && currentMed) {
-      medicines.push(currentMed);
-      currentMed = null;
-    }
-
-    if (!currentMed) {
-      currentMed = { lines: [line], rawText: line };
-    } else {
-      currentMed.lines.push(line);
-      currentMed.rawText += ' ' + line;
-    }
-  }
-
-  if (currentMed) {
-    medicines.push(currentMed);
-  }
-
-  return medicines.map((block) => parseMedicineBlock(block));
+function canvasToBlob(canvas) {
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
 }
 
-// ---------- Per-medicine field parsing ----------
-function parseMedicineBlock(block) {
-  const text = block.rawText.replace(/^\d+\.\s*/, '');
-  const lines = block.lines;
+async function preprocessImageClient(file, options) {
+  const img = await loadImage(file);
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
 
-  let medicineName = '';
-  let strength = '';
-  let dosageForm = '';
-  let frequency = '';
-  let timesOfDay = [];
-  let duration = '';
-  let instructions = '';
+  // Auto-rotate based on EXIF orientation (simple heuristic: landscape/portrait)
+  // For full EXIF rotation, you'd need a library like exif-js
+  let { width, height } = img;
 
-  const strengthMatch = text.match(/(\d+\s*(mg|ml|mcg|g|%|IU|units?)\b)/i);
-  if (strengthMatch) {
-    strength = strengthMatch[1];
-    const idx = text.indexOf(strengthMatch[0]);
-    const before = text.substring(0, idx).trim();
-    const nameWords = before.split(/\s+/).filter((w) => w.length > 1);
-    medicineName = nameWords.slice(-3).join(' ');
+  // Auto-rotate: if width < height and it looks like landscape text, rotate
+  if (options.autoRotate && width < height) {
+    canvas.width = height;
+    canvas.height = width;
+    ctx.translate(height, width);
+    ctx.rotate(Math.PI / 2);
   } else {
-    const firstLine = lines[0] || '';
-    const words = firstLine.split(/\s+/).filter((w) => w.length > 1);
-    medicineName = words.slice(0, 3).join(' ');
+    canvas.width = width;
+    canvas.height = height;
   }
 
-  const formMatch = text.match(/\b(Tablet|Capsule|Syrup|Injection|Drop|Cream|Ointment|Gel|Inhaler|Patch|Suspension)\b/i);
-  if (formMatch) dosageForm = formMatch[1];
-
-  const freqMatch = text.match(/\b(Once\s+Daily|Twice\s+Daily|Thrice\s+Daily|Daily|OD|BD|TDS|QID|Every\s+\d+\s+Hours?|Every\s+Morning|Every\s+Night)\b/i);
-  if (freqMatch) frequency = freqMatch[1];
-
-  // Extract actual clock times from OCR text (HH:MM, 8am, 8pm, 8:00 AM, etc.)
-  const clockTimeMatches = text.match(/\b(\d{1,2}:\d{2}\s*(?:AM|PM|am|pm)?)\b/gi);
-  const amPmTimeMatches = text.match(/\b(\d{1,2}\s*(?:am|pm|AM|PM))\b/gi);
-
-  const parsedTimes = [];
-  if (clockTimeMatches) {
-    clockTimeMatches.forEach((t) => {
-      const normalized = t.replace(/\s+/g, '').toUpperCase();
-      if (/^\d{1,2}:\d{2}(AM|PM)?$/.test(normalized)) {
-        parsedTimes.push(normalized);
-      }
-    });
+  // Apply enhancements
+  if (options.enhanceContrast) {
+    ctx.filter = 'contrast(1.2) saturate(1.1)';
   }
-  if (amPmTimeMatches) {
-    amPmTimeMatches.forEach((t) => {
-      const normalized = t.replace(/\s+/g, '').toUpperCase();
-      const match = normalized.match(/^(\d{1,2})(AM|PM)$/);
-      if (match) {
-        let hour = parseInt(match[1], 10);
-        const isPM = match[2] === 'PM';
-        if (isPM && hour !== 12) hour += 12;
-        if (!isPM && hour === 12) hour = 0;
-        parsedTimes.push(hour.toString().padStart(2, '0') + ':00');
-      }
-    });
+  if (options.sharpen) {
+    ctx.filter += ' contrast(1.1)';
   }
 
-  timesOfDay = [...new Set(parsedTimes)];
+  ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+  ctx.filter = 'none'; // reset for subsequent drawings
 
-  // Default time mapping for time-of-day words when no clock times found
-  const DEFAULT_TIME_MAP = {
-    morning: '08:00',
-    afternoon: '14:00',
-    evening: '18:00',
-    night: '21:00',
-    bedtime: '21:00',
-  };
-
-  // If no clock times found, map time-of-day words to default times
-  if (timesOfDay.length === 0) {
-    const timeOfDayWords = text.match(/\b(Morning|Night|Bedtime|Afternoon|Evening|After\s+Food|Before\s+Food|With\s+Food|At\s+Bedtime)\b/gi);
-    if (timeOfDayWords) {
-      const words = [...new Set(timeOfDayWords.map((t) => t.trim().toLowerCase()))];
-      words.forEach((w) => {
-        if (DEFAULT_TIME_MAP[w]) {
-          timesOfDay.push(DEFAULT_TIME_MAP[w]);
-        }
-      });
-      // Also show words in instructions for context
-      const displayWords = [...new Set(timeOfDayWords.map((t) => t.trim()))];
-      if (instructions) {
-        instructions += ' (' + displayWords.join(', ') + ')';
-      } else {
-        instructions = displayWords.join(', ');
-      }
-    }
-  }
-
-  // Default to 3 times per day (morning, afternoon, night) if still no times
-  if (timesOfDay.length === 0) {
-    timesOfDay = ['08:00', '14:00', '21:00'];
-    if (instructions) {
-      instructions += ' (default: Morning, Afternoon, Night)';
-    } else {
-      instructions = 'default: Morning, Afternoon, Night';
-    }
-  }
-
-  const durMatch = text.match(/\b(\d+\s*(Days|Weeks|Months))\b/i);
-  if (durMatch) duration = durMatch[1];
-
-  const instrMatch = text.match(/\b(Take\s+.+?)(?:\.|$)/i);
-  if (instrMatch) instructions = instrMatch[1].trim();
-
-  const confidenceScores = {
-    medicineName: medicineName ? 0.85 : 0.1,
-    strength: strength ? 0.9 : 0.1,
-    dosageForm: dosageForm ? 0.85 : 0.2,
-    frequency: frequency ? 0.85 : 0.1,
-    timesOfDay: timesOfDay.length > 0 ? 0.8 : 0.2,
-    duration: duration ? 0.8 : 0.2,
-    instructions: instructions ? 0.7 : 0.2,
-  };
-
-  const flags = {
-    medicineName: medicineName ? (medicineName.length > 2 ? 'high' : 'low') : 'low',
-    strength: strength ? 'high' : 'low',
-    dosageForm: dosageForm ? 'high' : 'low',
-    frequency: frequency ? 'high' : 'low',
-    timesOfDay: timesOfDay.length > 0 ? 'high' : 'low',
-    duration: duration ? 'high' : 'low',
-    instructions: instructions ? 'medium' : 'low',
-  };
-
-  const needsHumanReview = Object.values(flags).includes('low');
-
-  return {
-    medicineId: generateUUID(),
-    medicineName: medicineName || '',
-    brandName: '',
-    strength: strength || '',
-    dosageForm: dosageForm || '',
-    activeIngredients: [],
-    frequency: frequency || '',
-    timesOfDay: timesOfDay,
-    duration: duration || '',
-    instructions: instructions || '',
-    source: 'ocr',
-    ocrText: block.rawText,
-    needsHumanReview,
-    confidenceScores,
-    flags,
-  };
+  const blob = await canvasToBlob(canvas);
+  return blob;
 }
 
-// ---------- Component ----------
 export default function UploadScan() {
   const { user, household } = useAuth();
   const navigate = useNavigate();
@@ -235,6 +76,12 @@ export default function UploadScan() {
   const [scanning, setScanning] = useState(false);
   const [ocrProgress, setOcrProgress] = useState(0);
   const [error, setError] = useState(null);
+  const [ocrText, setOcrText] = useState('');
+  const [preprocessingOptions, setPreprocessingOptions] = useState({
+    autoRotate: true,
+    enhanceContrast: true,
+    sharpen: false,
+  });
 
   const [members, setMembers] = useState([]);
   const [selectedMemberId, setSelectedMemberId] = useState('');
@@ -252,7 +99,6 @@ export default function UploadScan() {
       memberService.list(householdId).then((result) => {
         const items = result?.items || [];
         setMembers(items);
-        // Default to first member if none selected
         if (!selectedMemberId && items.length > 0) {
           setSelectedMemberId(items[0].memberId || items[0].id);
         }
@@ -267,9 +113,16 @@ export default function UploadScan() {
       alert('Please upload an image file');
       return;
     }
+    if (selectedFile.size > 10 * 1024 * 1024) {
+      alert('File too large. Please use an image under 10MB.');
+      return;
+    }
     setFile(selectedFile);
     setPreviewUrl(URL.createObjectURL(selectedFile));
     setError(null);
+    setOcrProgress(0);
+    setOcrText('');
+    setMedicines([]);
   };
 
   const handleScan = async () => {
@@ -279,33 +132,38 @@ export default function UploadScan() {
     setOcrProgress(0);
     setError(null);
     try {
-      const result = await Tesseract.recognize(file, 'eng', {
-        logger: (m) => {
-          if (m.status === 'recognizing text') {
-            setOcrProgress(Math.round(m.progress * 100));
-          }
-        },
-      });
-      const ocrText = result.data.text.trim();
-
-      if (!ocrText || ocrText.length < 3) {
-        throw new Error('No readable text found in the image.');
+      // Step 1: Client-side preprocessing (optional)
+      let processedFile = file;
+      if (preprocessingOptions.autoRotate || preprocessingOptions.enhanceContrast || preprocessingOptions.sharpen) {
+        setOcrProgress(15);
+        const processedBlob = await preprocessImageClient(file, preprocessingOptions);
+        processedFile = new File([processedBlob], file.name, { type: 'image/jpeg' });
       }
 
-      const extractedMedicines = extractMedicinesFromOCR(ocrText);
+      // Step 2: Send to backend for AI extraction
+      const imageBase64 = await fileToBase64(processedFile);
+      const result = await medicineService.extract(imageBase64, {
+        memberId: selectedMemberId,
+        householdId,
+      });
+
+      const extractedMedicines = result.medicines || [];
+      const ocrText = result.ocrText || '';
+
+      setOcrText(ocrText);
+      setOcrProgress(100);
 
       if (extractedMedicines.length === 0) {
-        throw new Error('No medicines detected in the prescription. Please try manual entry.');
+        throw new Error('No medicines detected in the image. Please try again or enter manually.');
       }
 
       setMedicines(extractedMedicines);
       setStep('result');
     } catch (err) {
-      setError(err.message || 'OCR failed. Please try again or enter manually.');
+      setError(err.message || 'Scan failed. Please try again or enter manually.');
       setStep('error');
     } finally {
       setScanning(false);
-      setOcrProgress(0);
     }
   };
 
@@ -315,6 +173,7 @@ export default function UploadScan() {
     setMedicines([]);
     setError(null);
     setOcrProgress(0);
+    setOcrText('');
     setStep('upload');
   };
 
@@ -466,6 +325,14 @@ export default function UploadScan() {
     }
   };
 
+  const handleManualChange = (field, value) => {
+    setManualMedicine((prev) => ({ ...prev, [field]: value }));
+  };
+
+  const handlePreprocessingChange = (field, value) => {
+    setPreprocessingOptions((prev) => ({ ...prev, [field]: value }));
+  };
+
   const getFlagBadge = (flag) => {
     const config = { high: 'badge-high', medium: 'badge-medium', low: 'badge-low' };
     return config[flag] || 'badge-medium';
@@ -476,28 +343,64 @@ export default function UploadScan() {
   return (
     <div className="max-w-6xl mx-auto space-y-6">
       {step === 'upload' && (
-        <div className="medical-card p-8 text-center">
-          <div className="flex items-center justify-center gap-2 mb-6">
+        <div className="medical-card p-8">
+          <div className="flex items-center gap-2 mb-6">
             <div className="w-12 h-12 bg-dawa-100 rounded-xl flex items-center justify-center text-dawa-600">
-              <Upload className="w-6 h-6" />
+              <Upload className="w-5 h-5" />
             </div>
-            <span className="text-sm font-medium text-gray-500 uppercase tracking-wider">Step 1 of 3</span>
+            <div>
+              <h1 className="text-2xl font-bold text-gray-900">Prescription Scanner</h1>
+              <p className="text-gray-600 mt-2">AI-powered medicine extraction from prescriptions</p>
+            </div>
           </div>
-          <h2 className="text-2xl font-bold text-gray-900 mb-4">Upload Medicine Photo</h2>
-          <p className="text-gray-600 mb-8 max-w-lg mx-auto">
-            Photograph a medicine strip or prescription. Local OCR extracts each medicine separately.
-          </p>
+
+          {/* Preprocessing Options */}
+          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 mb-6">
+            <h3 className="text-sm font-medium text-gray-700 mb-3">Image Preprocessing</h3>
+            <div className="flex gap-4">
+              <label className="flex items-center gap-2 cursor-pointer text-sm">
+                <input
+                  type="checkbox"
+                  checked={preprocessingOptions.autoRotate}
+                  onChange={(e) => setPreprocessingOptions((p) => ({ ...p, autoRotate: e.target.checked }))}
+                  className="w-4 h-4 text-dawa-600 rounded"
+                />
+                Auto-rotate
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer text-sm">
+                <input
+                  type="checkbox"
+                  checked={preprocessingOptions.enhanceContrast}
+                  onChange={(e) => setPreprocessingOptions((p) => ({ ...p, enhanceContrast: e.target.checked }))}
+                  className="w-4 h-4 text-dawa-600 rounded"
+                />
+                Enhance Contrast
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer text-sm">
+                <input
+                  type="checkbox"
+                  checked={preprocessingOptions.sharpen}
+                  onChange={(e) => setPreprocessingOptions((p) => ({ ...p, sharpen: e.target.checked }))}
+                  className="w-4 h-4 text-dawa-600 rounded"
+                />
+                Sharpen Image
+              </label>
+            </div>
+            <p className="text-xs text-gray-500 mt-2">
+              Preprocessing improves OCR accuracy for rotated, blurry, or low-light images.
+            </p>
+          </div>
 
           <div className="relative group" onClick={() => document.getElementById('file-input').click()}>
             <input id="file-input" type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
             <div className={`border-2 border-dashed rounded-2xl p-12 transition-all duration-200 ${file ? 'border-dawa-200 bg-dawa-50' : 'border-gray-300 bg-white hover:border-dawa-300'}`}>
               {!file && (
-                <div className="space-y-3">
+                <div className="flex flex-col items-center gap-3">
                   <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-3 text-gray-400">
                     <Camera className="w-8 h-8" />
                   </div>
                   <p className="text-sm font-medium text-gray-900">Choose photo</p>
-                  <p className="text-xs text-gray-500">JPG, PNG (max 5MB)</p>
+                  <p className="text-xs text-gray-500">JPG, PNG (max 10MB)</p>
                 </div>
               )}
               {file && (
@@ -508,7 +411,7 @@ export default function UploadScan() {
                       <RotateCcw className="w-4 h-4" /> Retake
                     </button>
                     <button type="button" onClick={(e) => { e.stopPropagation(); handleScan(); }} className="btn-primary flex items-center gap-2">
-                      <FileText className="w-4 h-4" /> Scan with Local OCR
+                      <Scan className="w-4 h-4" /> Scan with AI
                     </button>
                   </div>
                 </div>
@@ -530,7 +433,7 @@ export default function UploadScan() {
               </div>
             </div>
             <h3 className="text-xl font-bold text-gray-900">Analyzing prescription...</h3>
-            <p className="text-gray-500 text-sm">Segmenting medicines with local OCR</p>
+            <p className="text-gray-600 text-sm">AI is reading your prescription</p>
             <p className="text-gray-500 text-sm">{ocrProgress}% complete</p>
             <div className="w-full bg-gray-200 rounded-full h-2 mt-4">
               <div className="bg-dawa-600 h-2 rounded-full" style={{ width: `${ocrProgress}%` }}></div>
@@ -543,24 +446,26 @@ export default function UploadScan() {
         <div className="space-y-6">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="text-2xl font-bold text-gray-900">Extracted Medicines ({medicines.length})</h2>
-              <p className="text-gray-600">Review each medicine below before scheduling</p>
+              <h1 className="text-2xl font-bold text-gray-900">Extracted Medicines ({medicines.length})</h1>
+              <p className="text-gray-600">Review each medicine before scheduling</p>
             </div>
             <span className={`px-3 py-1 rounded-full text-xs font-medium ${needsReview ? 'bg-amber-100 text-amber-700 border border-amber-200' : 'bg-green-100 text-green-700 border border-green-200'}`}>
               {needsReview ? '⚠ Review Required' : '✅ Ready to Schedule'}
             </span>
           </div>
 
-          <div className="bg-gray-50 rounded-lg border border-gray-200 p-4 mb-6">
-            <h4 className="text-xs font-medium text-gray-500 uppercase mb-2">Raw OCR Text</h4>
-            <pre className="text-xs text-gray-600 font-mono break-all p-3 bg-white rounded border border-gray-100">{medicines.map((m) => m.ocrText).join('\n\n--- Next Medicine ---\n\n')}</pre>
-          </div>
+          {ocrText && (
+            <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 mb-6">
+              <h4 className="text-xs font-medium text-gray-500 uppercase mb-2">Raw AI Extracted Text</h4>
+              <pre className="text-xs text-gray-600 font-mono break-all p-3 bg-white rounded border border-gray-100">{ocrText}</pre>
+            </div>
+          )}
 
           <div className="space-y-4">
             {medicines.map((med, index) => (
               <div key={med.medicineId} className="medical-card p-5 border border-gray-200">
                 <div className="flex items-center justify-between mb-4">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-3">
                     <div className="w-8 h-8 rounded-full bg-dawa-100 flex items-center justify-center text-dawa-600 font-bold">
                       {index + 1}
                     </div>
@@ -574,83 +479,41 @@ export default function UploadScan() {
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Medicine Name</label>
-                    <input
-                      type="text"
-                      className="input-field text-sm"
-                      value={med.medicineName}
-                      onChange={(e) => handleMedicineChange(index, 'medicineName', e.target.value)}
-                    />
+                    <input type="text" className="input-field text-sm" value={med.medicineName} onChange={(e) => handleMedicineChange(index, 'medicineName', e.target.value)} />
                   </div>
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Strength</label>
-                    <input
-                      type="text"
-                      className="input-field text-sm"
-                      value={med.strength}
-                      onChange={(e) => handleMedicineChange(index, 'strength', e.target.value)}
-                    />
+                    <input type="text" className="input-field text-sm" value={med.strength} onChange={(e) => handleMedicineChange(index, 'strength', e.target.value)} />
                   </div>
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Dosage Form</label>
-                    <input
-                      type="text"
-                      className="input-field text-sm"
-                      value={med.dosageForm}
-                      onChange={(e) => handleMedicineChange(index, 'dosageForm', e.target.value)}
-                    />
+                    <input type="text" className="input-field text-sm" value={med.dosageForm} onChange={(e) => handleMedicineChange(index, 'dosageForm', e.target.value)} />
                   </div>
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Frequency</label>
-                    <input
-                      type="text"
-                      className="input-field text-sm"
-                      value={med.frequency}
-                      onChange={(e) => handleMedicineChange(index, 'frequency', e.target.value)}
-                    />
+                    <input type="text" className="input-field text-sm" value={med.frequency} onChange={(e) => handleMedicineChange(index, 'frequency', e.target.value)} />
                   </div>
                   <div className="space-y-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Times of Day</label>
-                    <input
-                      type="text"
-                      className="input-field text-sm"
-                      value={med.timesOfDay.join(', ')}
-                      onChange={(e) => handleTimesOfDayChange(index, e.target.value)}
-                      placeholder="e.g., 08:00, 20:00"
-                    />
+                    <input type="text" className="input-field text-sm" value={med.timesOfDay.join(', ')} onChange={(e) => handleTimesOfDayChange(index, e.target.value)} placeholder="e.g., 08:00, 20:00" />
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-2 md:col-span-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Duration</label>
-                    <input
-                      type="text"
-                      className="input-field text-sm"
-                      value={med.duration}
-                      onChange={(e) => handleMedicineChange(index, 'duration', e.target.value)}
-                    />
+                    <input type="text" className="input-field text-sm" value={med.duration} onChange={(e) => handleMedicineChange(index, 'duration', e.target.value)} />
                   </div>
                   <div className="space-y-2 md:col-span-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Instructions</label>
-                    <input
-                      type="text"
-                      className="input-field text-sm"
-                      value={med.instructions}
-                      onChange={(e) => handleMedicineChange(index, 'instructions', e.target.value)}
-                    />
+                    <input type="text" className="input-field text-sm" value={med.instructions} onChange={(e) => handleMedicineChange(index, 'instructions', e.target.value)} />
                   </div>
                   <div className="space-y-2 md:col-span-2">
                     <label className="text-xs font-medium text-gray-500 uppercase">Active Ingredients</label>
-                    <input
-                      type="text"
-                      className="input-field text-sm"
-                      value={med.activeIngredients.join(', ')}
-                      onChange={(e) => handleActiveIngredientsChange(index, e.target.value)}
-                      placeholder="Comma-separated"
-                    />
+                    <input type="text" className="input-field text-sm" value={med.activeIngredients.join(', ')} onChange={(e) => handleActiveIngredientsChange(index, e.target.value)} placeholder="Comma-separated" />
                   </div>
                 </div>
 
                 <div className="mt-3 grid grid-cols-2 md:grid-cols-4 gap-2">
                   {Object.entries(med.confidenceScores).map(([key, value]) => (
-                    <div key={key} className="bg-white p-2 rounded border border-gray-200">
+                    <div key={key} className="p-2 rounded border border-gray-200">
                       <p className="text-xs font-medium text-gray-500 uppercase mb-1">{key.charAt(0).toUpperCase() + key.slice(1)}</p>
                       <div className="flex items-baseline gap-1">
                         <span className="text-sm font-bold text-gray-900">{Math.round((value || 0) * 100)}%</span>
@@ -676,16 +539,10 @@ export default function UploadScan() {
             {members.length > 0 && (
               <div className="flex items-center gap-3">
                 <label className="text-sm font-medium text-gray-700">Give medicine to:</label>
-                <select
-                  value={selectedMemberId}
-                  onChange={(e) => setSelectedMemberId(e.target.value)}
-                  className="input-field text-sm"
-                >
+                <select value={selectedMemberId} onChange={(e) => setSelectedMemberId(e.target.value)} className="input-field text-sm">
                   <option value="">Select member</option>
                   {members.map((m) => (
-                    <option key={m.memberId || m.id} value={m.memberId || m.id}>
-                      {m.name || 'Member'}
-                    </option>
+                    <option key={m.memberId || m.id} value={m.memberId || m.id}>{m.name || 'Member'}</option>
                   ))}
                 </select>
               </div>
@@ -694,108 +551,16 @@ export default function UploadScan() {
               <RotateCcw className="w-4 h-4" /> Rescan
             </button>
             <button onClick={handleConfirmAll} disabled={scanning} className="btn-primary flex items-center gap-2 disabled:opacity-60">
-              {scanning ? (
-                <>Saving...</>
-              ) : (
-                <>
-                  <ShieldCheck className="w-4 h-4" /> Confirm All & Schedule
-                </>
-              )}
+              {scanning ? <>Saving...</> : <>Confirm & Schedule Reminders</>}
             </button>
           </div>
-        </div>
-      )}
-
-      {step === 'manual' && (
-        <div className="space-y-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-2xl font-bold text-gray-900 mb-1">Enter Medicine Details</h2>
-              <p className="text-gray-600">Enter medicine details from the strip or prescription</p>
-            </div>
-            <button type="button" onClick={() => { setStep('upload'); setManualMedicine({ medicineName: '', brandName: '', strength: '', dosageForm: '', activeIngredients: '', frequency: '', timesOfDay: '', duration: '', instructions: '' }); }} className="text-sm text-gray-600 hover:text-dawa-600 flex items-center gap-1">
-              <ArrowLeft className="w-4 h-4" /> Back to upload
-            </button>
-          </div>
-
-          {members.length > 0 && (
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
-              <label className="block text-sm font-medium text-gray-700 mb-2">Give medicine to:</label>
-              <select
-                value={selectedMemberId}
-                onChange={(e) => setSelectedMemberId(e.target.value)}
-                className="input-field text-sm w-full"
-              >
-                <option value="">Select member</option>
-                {members.map((m) => (
-                  <option key={m.memberId || m.id} value={m.memberId || m.id}>
-                    {m.name || 'Member'}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          <form onSubmit={handleManualSubmit} className="space-y-6">
-            <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <div className="space-y-4">
-                  <label className="block text-sm font-medium text-gray-700">Medicine Name <span className="text-red-500">*</span></label>
-                  <input type="text" className="input-field" value={manualMedicine.medicineName} onChange={(e) => handleManualChange('medicineName', e.target.value)} placeholder="e.g., Paracetamol" required />
-                </div>
-                <div className="space-y-4">
-                  <label className="block text-sm font-medium text-gray-700">Brand Name</label>
-                  <input type="text" className="input-field" value={manualMedicine.brandName} onChange={(e) => handleManualChange('brandName', e.target.value)} placeholder="e.g., Calpol" />
-                </div>
-                <div className="space-y-4">
-                  <label className="block text-sm font-medium text-gray-700">Strength <span className="text-red-500">*</span></label>
-                  <input type="text" className="input-field" value={manualMedicine.strength} onChange={(e) => handleManualChange('strength', e.target.value)} placeholder="e.g., 500 mg" required />
-                </div>
-                <div className="space-y-4">
-                  <label className="block text-sm font-medium text-gray-700">Dosage Form</label>
-                  <input type="text" className="input-field" value={manualMedicine.dosageForm} onChange={(e) => handleManualChange('dosageForm', e.target.value)} placeholder="e.g., Tablet, Syrup" />
-                </div>
-                <div className="space-y-4">
-                  <label className="block text-sm font-medium text-gray-700">Active Ingredients</label>
-                  <input type="text" className="input-field" value={manualMedicine.activeIngredients} onChange={(e) => handleManualChange('activeIngredients', e.target.value)} placeholder="e.g., Paracetamol, Caffeine" />
-                  <p className="text-xs text-gray-500 mt-1">Comma-separated ingredients as printed</p>
-                </div>
-                <div className="space-y-4">
-                  <label className="block text-sm font-medium text-gray-700">Frequency</label>
-                  <input type="text" className="input-field" value={manualMedicine.frequency} onChange={(e) => handleManualChange('frequency', e.target.value)} placeholder="e.g., Twice daily" />
-                </div>
-                <div className="space-y-4">
-                  <label className="block text-sm font-medium text-gray-700">Times of Day</label>
-                  <input type="text" className="input-field" value={manualMedicine.timesOfDay} onChange={(e) => handleManualChange('timesOfDay', e.target.value)} placeholder="e.g., 08:00, 20:00" />
-                  <p className="text-xs text-gray-500 mt-1">Comma-separated times</p>
-                </div>
-                <div className="space-y-4">
-                  <label className="block text-sm font-medium text-gray-700">Duration</label>
-                  <input type="text" className="input-field" value={manualMedicine.duration} onChange={(e) => handleManualChange('duration', e.target.value)} placeholder="e.g., 5 days" />
-                </div>
-                <div className="space-y-4">
-                  <label className="block text-sm font-medium text-gray-700">Instructions</label>
-                  <input type="text" className="input-field" value={manualMedicine.instructions} onChange={(e) => handleManualChange('instructions', e.target.value)} placeholder="e.g., After food" />
-                </div>
-              </div>
-
-              <div className="mt-8 flex gap-4 justify-end">
-                <button type="button" onClick={() => { setManualMedicine({ medicineName: '', brandName: '', strength: '', dosageForm: '', activeIngredients: '', frequency: '', timesOfDay: '', duration: '', instructions: '' }); setStep('upload'); }} className="btn-secondary flex-1 flex items-center justify-center gap-2">
-                  <RotateCcw className="w-4 h-4" /> Cancel
-                </button>
-                <button type="submit" disabled={manualLoading} className="btn-primary flex-1 flex items-center justify-center gap-2 disabled:opacity-60">
-                  {manualLoading ? <>Saving...</> : <>Save Medicine</>}
-                </button>
-              </div>
-            </div>
-          </form>
         </div>
       )}
 
       {step === 'error' && (
         <div className="text-center py-20">
           <AlertTriangle className="w-16 h-16 text-red-500 mx-auto mb-6" />
-          <h2 className="text-xl font-bold text-gray-900 mb-2">Extraction Failed</h2>
+          <h2 className="text-2xl font-bold text-gray-900 mb-2">Extraction Failed</h2>
           <p className="text-gray-600 mb-6 max-w-md mx-auto">{error}</p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <button onClick={() => { setError(null); setStep('upload'); setMedicines([]); }} className="btn-secondary px-6 py-3"><RotateCcw className="w-4 h-4" /> Try Again</button>
@@ -803,6 +568,15 @@ export default function UploadScan() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function StatPill({ label, value, color }) {
+  return (
+    <div className={`p-3 rounded-xl ${color} flex items-center justify-between`}>
+      <span className="text-xs font-medium text-gray-500 uppercase">{label}</span>
+      <span className="text-sm font-bold text-gray-900">{value}</span>
     </div>
   );
 }
