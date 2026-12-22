@@ -1,0 +1,5 @@
+{
+  "name": "dawai-sathi-medicines",
+  "version": "1.0.0",
+  "description": "Medicine CRUD Lambda (list/get/manual entry)"
+}

@@ -1,0 +1,22 @@
+{
+  "name": "dawai-sathi-backend",
+  "version": "1.0.0",
+  "description": "Dawai Saathi backend - family medicine manager",
+  "main": "index.js",
+  "scripts": {
+    "deploy": "cdk deploy",
+    "synth": "cdk synth"
+  },
+  "dependencies": {
+    "@aws-sdk/client-textract": "^3.450.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.450.0",
+    "@aws-sdk/client-s3": "^3.450.0",
+    "@aws-sdk/client-dynamodb": "^3.450.0",
+    "@aws-sdk/lib-dynamodb": "^3.450.0",
+    "@aws-sdk/client-sns": "^3.450.0",
+    "@aws-sdk/client-scheduler": "^3.450.0",
+    "@aws-sdk/client-stepfunctions": "^3.450.0",
+    "@aws-sdk/client-polly": "^3.450.0",
+    "uuid": "^9.0.0"
+  }
+}
