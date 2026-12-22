@@ -509,66 +509,9 @@ function HeroVisual() {
           </div>
         </div>
 
-        {/* Welcome section */}
-        <div className="p-6">
-          <div className="flex items-center gap-3 mb-6">
-            <div className="w-12 h-12 rounded-full bg-blue-50 flex items-center justify-center text-blue-600">
-              <Users className="w-6 h-6" />
-            </div>
-            <div>
-              <p className="text-xs text-gray-500">Good morning,</p>
-              <p className="font-semibold text-gray-900">Sharma Family</p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4 mb-6">
-            <StatPill label="Doses Today" value="8" color="bg-green-50 text-green-600" />
-            <StatPill label="Pending" value="2" color="bg-orange-50 text-orange-600" />
-          </div>
-
-          <div className="space-y-3">
-            <div className="flex items-center justify-between p-4 bg-gray-50 rounded-xl border border-gray-100">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-purple-100 flex items-center justify-center text-purple-600">
-                  <FileText className="w-5 h-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-gray-900">Paracetamol Syrup</p>
-                  <p className="text-xs text-gray-500">8:00 AM & 8:00 PM</p>
-                </div>
-              </div>
-              <span className="text-xs bg-green-100 text-green-700 px-2 py-1 rounded">Taken</span>
-            </div>
-
-            <div className="flex items-center justify-between p-4 bg-gray-50 rounded-xl border border-gray-100">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-lg bg-blue-100 flex items-center justify-center text-blue-600">
-                  <Clock className="w-5 h-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-gray-900">Amlodipine 5mg</p>
-                  <p className="text-xs text-gray-500">9:00 AM</p>
-                </div>
-              </div>
-              <span className="text-xs bg-orange-100 text-orange-600 px-2 py-1 rounded">Pending</span>
-            </div>
-          </div>
-        </div>
-
         {/* Decorative elements */}
         <div className="absolute -top-4 -right-4 w-20 h-20 bg-dawa-100 rounded-full blur-3xl opacity-50"></div>
         <div className="absolute -bottom-6 -left-6 w-24 h-24 bg-green-100 rounded-full blur-3xl opacity-50"></div>
-      </div>
-
-      {/* Floating badge */}
-      <div className="absolute -top-6 -left-1/2 w-64 bg-white rounded-2xl shadow-lg border border-gray-100 p-4 flex items-center gap-3">
-        <div className="w-10 h-10 bg-dawa-600 rounded-xl flex items-center justify-center text-white">
-          <Bell className="w-5 h-5" />
-        </div>
-        <div>
-          <p className="text-xs font-semibold text-gray-900">Missed Dose Alert</p>
-          <p className="text-xs text-gray-500">Grandfather's 8:00 AM dose missed</p>
-        </div>
       </div>
     </div>
   );

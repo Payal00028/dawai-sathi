@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Link, useLocation, Outlet } from 'react-router-dom';
+import { Link, useLocation, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { doseService } from '../services/doseService';
 import { initAudio } from '../services/alarmService';
@@ -33,6 +33,7 @@ export default function Layout() {
   const { user, household, logout } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const location = useLocation();
+  const navigate = useNavigate();
   const [allDoses, setAllDoses] = useState([]);
   const [dosesLoading, setDosesLoading] = useState(true);
 
@@ -181,7 +182,10 @@ export default function Layout() {
                 <p className="text-xs text-gray-500 truncate">{user?.email || ''}</p>
               </div>
               <button
-                onClick={logout}
+                onClick={() => {
+                  logout();
+                  navigate('/login');
+                }}
                 className="text-xs text-red-600 hover:text-red-800 font-medium py-1"
               >
                 Sign out

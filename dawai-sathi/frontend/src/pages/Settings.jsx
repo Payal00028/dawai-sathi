@@ -3,9 +3,11 @@ import { useAuth } from '../contexts/AuthContext';
 import { User, Shield, Bell, Phone, RotateCcw, Trash2, Save, LogOut } from 'lucide-react';
 import { LANGUAGE_OPTIONS } from '../config';
 import { resetService } from '../services/resetService';
+import { useNavigate } from 'react-router-dom';
 
 export default function Settings() {
   const { user, household, updateHousehold, logout, apiAvailable } = useAuth();
+  const navigate = useNavigate();
   const [saving, setSaving] = useState(false);
   const [householdSettings, setHouseholdSettings] = useState({
     language: household?.settings?.language || 'en',
@@ -248,7 +250,10 @@ export default function Settings() {
             {saving ? 'Resetting...' : 'Reset All Data'}
           </button>
           <button
-            onClick={logout}
+            onClick={() => {
+              logout();
+              navigate('/login');
+            }}
             className="w-full py-3 px-6 rounded-lg border border-red-200 text-red-700 font-medium hover:bg-red-50 transition-colors flex items-center justify-center gap-2"
           >
             <LogOut className="w-4 h-4" />

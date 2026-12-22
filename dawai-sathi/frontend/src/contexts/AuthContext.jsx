@@ -1,6 +1,5 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import { authService } from '../services/authService';
-import { memberService } from '../services/memberService';
 import { config } from '../config';
 
 const AuthContext = createContext(null);
@@ -9,7 +8,7 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [household, setHousehold] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [apiAvailable, setApiAvailable] = useState(null);
+  const [apiAvailable, setApiAvailable] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -50,86 +49,68 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     setApiAvailable(true);
-
-    // LOGIN ALWAYS SUCCEEDS — create demo session regardless of backend
-    // This ensures ANY email/password works on login
-    const demoUser = {
-      id: 'user-' + Date.now(),
-      email,
-      name: email.split('@')[0],
-      userType: 'household',
-      householdId: 'household-demo-1',
-      token: 'demo-token',
-      createdAt: new Date().toISOString(),
-    };
-    const demoHousehold = {
-      id: 'household-demo-1',
-      name: email.split('@')[0] + '\'s Family',
-      ownerUserId: demoUser.id,
-      settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
-      createdAt: new Date().toISOString(),
-    };
-
     try {
-      // Try real API login in background (non-blocking)
-      authService.login(email, password).catch(() => {
-        // Ignore all errors — demo session is already created above
-      });
-    } catch (err) {
-      // Ignore all errors
-    }
+      const result = await authService.login(email, password);
+      const demoUser = {
+        id: result.userId || 'user-' + Date.now(),
+        email,
+        name: result.name || email.split('@')[0],
+        userType: result.userType || 'household',
+        householdId: result.householdId || 'household-demo-1',
+        token: result.token,
+        createdAt: result.createdAt || new Date().toISOString(),
+      };
+      const demoHousehold = result.household || {
+        id: result.householdId || 'household-demo-1',
+        name: email.split('@')[0] + '\'s Family',
+        ownerUserId: demoUser.id,
+        settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
+        createdAt: new Date().toISOString(),
+      };
 
-    localStorage.setItem('dawai_token', 'demo-token');
-    localStorage.setItem('dawai_user', JSON.stringify(demoUser));
-    localStorage.setItem('dawai_household', JSON.stringify(demoHousehold));
-    setUser(demoUser);
-    setHousehold(demoHousehold);
-    setApiAvailable(false);
-    return demoUser;
+      localStorage.setItem('dawai_token', result.token);
+      localStorage.setItem('dawai_user', JSON.stringify(demoUser));
+      localStorage.setItem('dawai_household', JSON.stringify(demoHousehold));
+      setUser(demoUser);
+      setHousehold(demoHousehold);
+      setApiAvailable(true);
+      return demoUser;
+    } catch (err) {
+      throw err;
+    }
   };
 
   const register = async (email, password, name, userType = 'household', familyMembers = []) => {
     setApiAvailable(true);
-
-    const demoUser = {
-      id: 'user-' + Date.now(),
-      email,
-      name: name || email.split('@')[0],
-      userType: userType,
-      householdId: 'household-demo-1',
-      token: 'demo-token',
-      createdAt: new Date().toISOString(),
-    };
-    const demoHousehold = {
-      id: 'household-demo-1',
-      name: (name || email.split('@')[0]) + '\'s Family',
-      ownerUserId: demoUser.id,
-      settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
-      createdAt: new Date().toISOString(),
-    };
-
-    const members = familyMembers.map((m, i) => ({
-      ...m,
-      id: 'member-demo-' + i,
-      householdId: demoHousehold.id,
-    }));
-
     try {
-      authService.register(email, password, name, userType, familyMembers).catch(() => {
-        // Ignore all errors
-      });
-    } catch (err) {
-      // Ignore all errors
-    }
+      const result = await authService.register(email, password, name, userType, familyMembers);
+      const demoUser = {
+        id: result.userId || 'user-' + Date.now(),
+        email,
+        name: result.name || name,
+        userType: result.userType || userType,
+        householdId: result.householdId || 'household-demo-1',
+        token: result.token,
+        createdAt: result.createdAt || new Date().toISOString(),
+      };
+      const demoHousehold = result.household || {
+        id: result.householdId || 'household-demo-1',
+        name: email.split('@')[0] + '\'s Family',
+        ownerUserId: demoUser.id,
+        settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
+        createdAt: new Date().toISOString(),
+      };
 
-    localStorage.setItem('dawai_token', 'demo-token');
-    localStorage.setItem('dawai_user', JSON.stringify(demoUser));
-    localStorage.setItem('dawai_household', JSON.stringify(demoHousehold));
-    localStorage.setItem('dawai_family_members', JSON.stringify(members));
-    setUser(demoUser);
-    setHousehold(demoHousehold);
-    setApiAvailable(false);
-    return { ...demoUser, members };
+      localStorage.setItem('dawai_token', result.token);
+      localStorage.setItem('dawai_user', JSON.stringify(demoUser));
+      localStorage.setItem('dawai_household', JSON.stringify(demoHousehold));
+      setUser(demoUser);
+      setHousehold(demoHousehold);
+      setApiAvailable(true);
+      return { ...demoUser, members: result.members };
+    } catch (err) {
+      throw err;
+    }
   };
 
   const logout = async () => {
@@ -143,7 +124,7 @@ export function AuthProvider({ children }) {
     localStorage.removeItem('dawai_token');
     setUser(null);
     setHousehold(null);
-    setApiAvailable(null);
+    setApiAvailable(false);
   };
 
   const updateHousehold = (data) => {
@@ -153,9 +134,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider
-      value={{ user, household, loading, apiAvailable, login, register, logout, updateHousehold }}
-    >
+    <AuthContext.Provider value={{ user, household, loading, apiAvailable, login, register, logout, updateHousehold }}>
       {children}
     </AuthContext.Provider>
   );
