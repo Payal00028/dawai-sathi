@@ -96,6 +96,7 @@ function App() {
         >
           <Route index element={getDashboard()} />
           <Route path="dashboard/family" element={<FamilyDashboard />} />
+          <Route path="dashboard" element={getDashboard()} />
           <Route path="dashboard/doctor" element={<DoctorDashboard />} />
           <Route path="dashboard/nurse" element={<NurseDashboard />} />
           <Route path="family/add" element={<AddMember />} />
