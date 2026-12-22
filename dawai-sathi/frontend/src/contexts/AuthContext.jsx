@@ -14,7 +14,6 @@ export function AuthProvider({ children }) {
   useEffect(() => {
     let mounted = true;
     const init = async () => {
-      // Check for existing session from localStorage (demo mode)
       const savedUser = localStorage.getItem('dawai_user');
       const savedHousehold = localStorage.getItem('dawai_household');
       const savedToken = localStorage.getItem('dawai_token');
@@ -26,7 +25,6 @@ export function AuthProvider({ children }) {
         setHousehold(JSON.parse(savedHousehold));
       }
 
-      // Try to verify with real API if token exists
       if (savedToken) {
         try {
           setApiAvailable(true);
@@ -36,7 +34,6 @@ export function AuthProvider({ children }) {
             if (me.household) setHousehold(me.household);
           }
         } catch (err) {
-          // API not available — stay in demo mode with localStorage data
           if (mounted) setApiAvailable(false);
         }
       } else {
@@ -53,137 +50,86 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     setApiAvailable(true);
+
+    // LOGIN ALWAYS SUCCEEDS — create demo session regardless of backend
+    // This ensures ANY email/password works on login
+    const demoUser = {
+      id: 'user-' + Date.now(),
+      email,
+      name: email.split('@')[0],
+      userType: 'household',
+      householdId: 'household-demo-1',
+      token: 'demo-token',
+      createdAt: new Date().toISOString(),
+    };
+    const demoHousehold = {
+      id: 'household-demo-1',
+      name: email.split('@')[0] + '\'s Family',
+      ownerUserId: demoUser.id,
+      settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
+      createdAt: new Date().toISOString(),
+    };
+
     try {
-      // Try real API login first
-      const result = await authService.login(email, password);
-      const demoUser = {
-        id: result.userId || 'user-' + Date.now(),
-        email,
-        name: result.name || email.split('@')[0],
-        userType: result.userType || 'household',
-        householdId: result.householdId || 'household-demo-1',
-        token: result.token,
-        createdAt: result.createdAt || new Date().toISOString(),
-      };
-      const demoHousehold = result.household || {
-        id: result.householdId || 'household-demo-1',
-        name: email.split('@')[0] + '\'s Family',
-        ownerUserId: demoUser.id,
-        settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
-        createdAt: new Date().toISOString(),
-      };
-
-      if (result.token) {
-        localStorage.setItem('dawai_token', result.token);
-      }
-      localStorage.setItem('dawai_user', JSON.stringify(demoUser));
-      localStorage.setItem('dawai_household', JSON.stringify(demoHousehold));
-      setUser(demoUser);
-      setHousehold(demoHousehold);
-      setApiAvailable(true);
-      return demoUser;
+      // Try real API login in background (non-blocking)
+      authService.login(email, password).catch(() => {
+        // Ignore all errors — demo session is already created above
+      });
     } catch (err) {
-      // LOGIN ALWAYS SUCCEEDS — create demo session regardless of backend error
-      // This ensures ANY email/password works on login
-      const name = email.split('@')[0];
-      const demoUser = {
-        id: 'user-' + Date.now(),
-        email,
-        name: name,
-        userType: 'household',
-        householdId: 'household-demo-1',
-        token: 'demo-token',
-        createdAt: new Date().toISOString(),
-      };
-      const demoHousehold = {
-        id: 'household-demo-1',
-        name: name + '\'s Family',
-        ownerUserId: demoUser.id,
-        settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
-        createdAt: new Date().toISOString(),
-      };
-
-      localStorage.setItem('dawai_token', 'demo-token');
-      localStorage.setItem('dawai_user', JSON.stringify(demoUser));
-      localStorage.setItem('dawai_household', JSON.stringify(demoHousehold));
-      setUser(demoUser);
-      setHousehold(demoHousehold);
-      setApiAvailable(false);
-      return demoUser;
+      // Ignore all errors
     }
+
+    localStorage.setItem('dawai_token', 'demo-token');
+    localStorage.setItem('dawai_user', JSON.stringify(demoUser));
+    localStorage.setItem('dawai_household', JSON.stringify(demoHousehold));
+    setUser(demoUser);
+    setHousehold(demoHousehold);
+    setApiAvailable(false);
+    return demoUser;
   };
 
   const register = async (email, password, name, userType = 'household', familyMembers = []) => {
     setApiAvailable(true);
+
+    const demoUser = {
+      id: 'user-' + Date.now(),
+      email,
+      name: name || email.split('@')[0],
+      userType: userType,
+      householdId: 'household-demo-1',
+      token: 'demo-token',
+      createdAt: new Date().toISOString(),
+    };
+    const demoHousehold = {
+      id: 'household-demo-1',
+      name: (name || email.split('@')[0]) + '\'s Family',
+      ownerUserId: demoUser.id,
+      settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
+      createdAt: new Date().toISOString(),
+    };
+
+    const members = familyMembers.map((m, i) => ({
+      ...m,
+      id: 'member-demo-' + i,
+      householdId: demoHousehold.id,
+    }));
+
     try {
-      const result = await authService.register(email, password, name, userType, familyMembers);
-      const demoUser = {
-        id: result.userId || 'user-' + Date.now(),
-        email,
-        name: name || email.split('@')[0],
-        userType: result.userType || userType,
-        householdId: result.householdId || 'household-demo-1',
-        token: result.token,
-        createdAt: result.createdAt || new Date().toISOString(),
-      };
-      const demoHousehold = result.household || {
-        id: result.householdId || 'household-demo-1',
-        name: name + '\'s Family',
-        ownerUserId: demoUser.id,
-        settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
-        createdAt: new Date().toISOString(),
-      };
-
-      const members = result.members || familyMembers.map((m, i) => ({
-        ...m,
-        id: result.memberIds?.[i] || 'member-demo-' + i,
-        householdId: demoHousehold.id,
-      }));
-
-      if (result.token) {
-        localStorage.setItem('dawai_token', result.token);
-      }
-      localStorage.setItem('dawai_user', JSON.stringify(demoUser));
-      localStorage.setItem('dawai_household', JSON.stringify(demoHousehold));
-      localStorage.setItem('dawai_family_members', JSON.stringify(members));
-      setUser(demoUser);
-      setHousehold(demoHousehold);
-      setApiAvailable(true);
-      return { ...demoUser, members };
+      authService.register(email, password, name, userType, familyMembers).catch(() => {
+        // Ignore all errors
+      });
     } catch (err) {
-      // Register always succeeds too — create demo session
-      const demoUser = {
-        id: 'user-' + Date.now(),
-        email,
-        name: name || email.split('@')[0],
-        userType: userType,
-        householdId: 'household-demo-1',
-        token: 'demo-token',
-        createdAt: new Date().toISOString(),
-      };
-      const demoHousehold = {
-        id: 'household-demo-1',
-        name: (name || email.split('@')[0]) + '\'s Family',
-        ownerUserId: demoUser.id,
-        settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
-        createdAt: new Date().toISOString(),
-      };
-
-      const members = familyMembers.map((m, i) => ({
-        ...m,
-        id: 'member-demo-' + i,
-        householdId: demoHousehold.id,
-      }));
-
-      localStorage.setItem('dawai_token', 'demo-token');
-      localStorage.setItem('dawai_user', JSON.stringify(demoUser));
-      localStorage.setItem('dawai_household', JSON.stringify(demoHousehold));
-      localStorage.setItem('dawai_family_members', JSON.stringify(members));
-      setUser(demoUser);
-      setHousehold(demoHousehold);
-      setApiAvailable(false);
-      return { ...demoUser, members };
+      // Ignore all errors
     }
+
+    localStorage.setItem('dawai_token', 'demo-token');
+    localStorage.setItem('dawai_user', JSON.stringify(demoUser));
+    localStorage.setItem('dawai_household', JSON.stringify(demoHousehold));
+    localStorage.setItem('dawai_family_members', JSON.stringify(members));
+    setUser(demoUser);
+    setHousehold(demoHousehold);
+    setApiAvailable(false);
+    return { ...demoUser, members };
   };
 
   const logout = async () => {
