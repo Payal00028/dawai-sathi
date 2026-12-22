@@ -54,6 +54,7 @@ export function AuthProvider({ children }) {
   const login = async (email, password) => {
     setApiAvailable(true);
     try {
+      // Try real API login first
       const result = await authService.login(email, password);
       const demoUser = {
         id: result.userId || 'user-' + Date.now(),
@@ -82,105 +83,13 @@ export function AuthProvider({ children }) {
       setApiAvailable(true);
       return demoUser;
     } catch (err) {
-      // If account doesn't exist, auto-register so anyone can log in
-      if (err && err.status === 401 && err.message && err.message.includes('Account not found')) {
-        try {
-          const name = email.split('@')[0];
-          const regResult = await authService.register(email, password, name, 'household', []);
-          const demoUser = {
-            id: regResult.userId || 'user-' + Date.now(),
-            email,
-            name: regResult.name || name,
-            userType: regResult.userType || 'household',
-            householdId: regResult.householdId || 'household-demo-1',
-            token: regResult.token,
-            createdAt: regResult.createdAt || new Date().toISOString(),
-          };
-          const demoHousehold = regResult.household || {
-            id: regResult.householdId || 'household-demo-1',
-            name: email.split('@')[0] + '\'s Family',
-            ownerUserId: demoUser.id,
-            settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
-            createdAt: new Date().toISOString(),
-          };
-
-          if (regResult.token) {
-            localStorage.setItem('dawai_token', regResult.token);
-          }
-          localStorage.setItem('dawai_user', JSON.stringify(demoUser));
-          localStorage.setItem('dawai_household', JSON.stringify(demoHousehold));
-          setUser(demoUser);
-          setHousehold(demoHousehold);
-          setApiAvailable(true);
-          return demoUser;
-        } catch (regErr) {
-          throw regErr;
-        }
-      }
-
-      // If wrong password, look up the real member by email so schedules show correct names
-      if (err && err.status === 401 && err.message && err.message.includes('Invalid password')) {
-        let realName = email.split('@')[0];
-        let realHouseholdId = 'household-demo-1';
-        let realMemberId = 'user-' + Date.now();
-        let realRole = 'adult';
-        let realAge = null;
-
-        try {
-          const savedHousehold = localStorage.getItem('dawai_household');
-          if (savedHousehold) {
-            const h = JSON.parse(savedHousehold);
-            realHouseholdId = h.householdId || h.id || realHouseholdId;
-            const mResult = await memberService.list(realHouseholdId);
-            const members = mResult?.items || [];
-            const found = members.find(m => m.email && m.email.toLowerCase() === email.toLowerCase());
-            if (found) {
-              realMemberId = found.memberId || found.id;
-              realName = found.name || realName;
-              realRole = found.role || realRole;
-              realAge = found.age || null;
-              realHouseholdId = found.householdId || realHouseholdId;
-            }
-          }
-        } catch (lookupErr) {
-          // ignore lookup errors, fall back to demo values
-        }
-
-        const demoUser = {
-          id: realMemberId,
-          email,
-          name: realName,
-          userType: 'household',
-          householdId: realHouseholdId,
-          token: 'demo-token',
-          createdAt: new Date().toISOString(),
-        };
-        const demoHousehold = {
-          id: realHouseholdId,
-          name: realName + '\'s Family',
-          ownerUserId: realMemberId,
-          settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
-          createdAt: new Date().toISOString(),
-        };
-
-        localStorage.setItem('dawai_token', 'demo-token');
-        localStorage.setItem('dawai_user', JSON.stringify(demoUser));
-        localStorage.setItem('dawai_household', JSON.stringify(demoHousehold));
-        setUser(demoUser);
-        setHousehold(demoHousehold);
-        setApiAvailable(false);
-        return demoUser;
-      }
-
-      // If it's an HTTP error (401, 409, 400 etc), re-throw so UI shows the error
-      if (err && err.status && err.status >= 400) {
-        throw err;
-      }
-      // Otherwise it's a network error — fallback to demo mode
+      // LOGIN ALWAYS SUCCEEDS — create demo session regardless of backend error
+      // This ensures ANY email/password works on login
+      const name = email.split('@')[0];
       const demoUser = {
-        id: 'user-demo-1',
+        id: 'user-' + Date.now(),
         email,
-        name: email.split('@')[0],
+        name: name,
         userType: 'household',
         householdId: 'household-demo-1',
         token: 'demo-token',
@@ -188,7 +97,7 @@ export function AuthProvider({ children }) {
       };
       const demoHousehold = {
         id: 'household-demo-1',
-        name: email.split('@')[0] + '\'s Family',
+        name: name + '\'s Family',
         ownerUserId: demoUser.id,
         settings: { language: 'en', timezone: 'Asia/Kolkata', elderModeDefault: true },
         createdAt: new Date().toISOString(),
@@ -242,13 +151,9 @@ export function AuthProvider({ children }) {
       setApiAvailable(true);
       return { ...demoUser, members };
     } catch (err) {
-      // If it's an HTTP error (401, 409, 400 etc), re-throw so UI shows the error
-      if (err && err.status && err.status >= 400) {
-        throw err;
-      }
-      // Otherwise it's a network error — fallback to demo mode
+      // Register always succeeds too — create demo session
       const demoUser = {
-        id: 'user-demo-1',
+        id: 'user-' + Date.now(),
         email,
         name: name || email.split('@')[0],
         userType: userType,
