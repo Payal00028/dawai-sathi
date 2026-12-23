@@ -1,31 +1,33 @@
 /**
  * Dawai Saathi - Alarm Monitor
- * Monitors pending medicine doses and rings a 3-beep alarm if not taken.
+ * Monitors pending medicine doses and rings a pleasant 30-second alarm if not taken.
  *
  * Behavior:
  * - Checks every 30 seconds for doses where scheduledTime <= now AND status != 'taken'
- * - When found, plays 3-beep alarm sequence (high-low-high)
- * - Repeats the alarm every 2 minutes until dose is marked taken or dismissed
- * - Shows in-app alarm banner with "Mark Taken" and "Dismiss" buttons
+ * - When found, plays a continuous pleasant alarm for 30 seconds
  * - Stops alarm when dose is marked taken or user dismisses
+ * - Shows in-app alarm banner with "Mark Taken" and "Dismiss" buttons
  */
 
 import { useState, useEffect, useRef } from 'react';
 import { Bell, Clock, X, CheckCircle } from 'lucide-react';
 import { doseService } from '../services/doseService';
-import { playAlarmSequence, playAckBeep, requestNotificationPermission, showNotification } from '../services/alarmService';
+import {
+  playContinuousAlarm,
+  stopContinuousAlarm,
+  playAckBeep,
+  requestNotificationPermission,
+  showNotification,
+} from '../services/alarmService';
 
 const ALARM_CHECK_INTERVAL = 30 * 1000; // Check every 30 seconds
-const ALARM_REPEAT_INTERVAL = 2 * 60 * 1000; // Repeat alarm every 2 minutes
+const ALARM_DURATION_SECONDS = 30; // Alarm plays for 30 seconds
 
 export default function AlarmMonitor({ doses, markDoseTaken }) {
   const [ringing, setRinging] = useState(null); // dose object currently ringing
-  const [alarmSoundEnabled, setAlarmSoundEnabled] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const intervalRef = useRef(null);
-  const repeatRef = useRef(null);
-  const beepCountRef = useRef(0);
-  const maxBeeps = 3;
+  const alarmPromiseRef = useRef(null);
   // Track doses marked taken in this session so alarm won't re-trigger
   // even if parent hasn't refreshed the doses prop yet
   const takenThisSessionRef = useRef(new Set());
@@ -44,7 +46,9 @@ export default function AlarmMonitor({ doses, markDoseTaken }) {
     checkPendingDoses();
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current);
-      if (repeatRef.current) clearInterval(repeatRef.current);
+      if (alarmPromiseRef.current) {
+        stopContinuousAlarm();
+      }
     };
   }, []);
 
@@ -52,17 +56,6 @@ export default function AlarmMonitor({ doses, markDoseTaken }) {
   useEffect(() => {
     takenThisSessionRef.current.clear();
   }, [doses]);
-
-  // Stop repeating alarm when dose is taken or dismissed
-  useEffect(() => {
-    if (!ringing) {
-      if (repeatRef.current) {
-        clearInterval(repeatRef.current);
-        repeatRef.current = null;
-      }
-      beepCountRef.current = 0;
-    }
-  }, [ringing]);
 
   const checkPendingDoses = async () => {
     // Don't check if already ringing
@@ -85,7 +78,6 @@ export default function AlarmMonitor({ doses, markDoseTaken }) {
 
   const startAlarm = (dose) => {
     setRinging(dose);
-    beepCountRef.current = 0;
 
     // Show browser notification
     if (notificationsEnabled) {
@@ -95,32 +87,21 @@ export default function AlarmMonitor({ doses, markDoseTaken }) {
       );
     }
 
-    // Play alarm sequence immediately
-    playAlarmBeep();
-
-    // Repeat alarm every 2 minutes until dismissed or taken
-    if (repeatRef.current) clearInterval(repeatRef.current);
-    repeatRef.current = setInterval(() => {
-      if (beepCountRef.current < maxBeeps) {
-        playAlarmBeep();
-      }
-    }, ALARM_REPEAT_INTERVAL);
-  };
-
-  const playAlarmBeep = () => {
-    if (beepCountRef.current >= maxBeeps) return;
-    beepCountRef.current += 1;
-    playAlarmSequence();
-    playAckBeep();
+    // Play continuous pleasant alarm for 30 seconds
+    alarmPromiseRef.current = playContinuousAlarm(ALARM_DURATION_SECONDS).then(() => {
+      // Alarm finished naturally after 30 seconds - stop ringing
+      // but keep dose as scheduled so it can alarm again next cycle if not taken
+      setRinging(null);
+      alarmPromiseRef.current = null;
+    });
   };
 
   const dismissAlarm = () => {
-    if (repeatRef.current) {
-      clearInterval(repeatRef.current);
-      repeatRef.current = null;
+    stopContinuousAlarm();
+    if (alarmPromiseRef.current) {
+      alarmPromiseRef.current = null;
     }
     setRinging(null);
-    beepCountRef.current = 0;
     playAckBeep();
   };
 
@@ -133,7 +114,11 @@ export default function AlarmMonitor({ doses, markDoseTaken }) {
     } catch (err) {
       console.error('Failed to mark dose as taken:', err);
     } finally {
-      dismissAlarm();
+      stopContinuousAlarm();
+      if (alarmPromiseRef.current) {
+        alarmPromiseRef.current = null;
+      }
+      setRinging(null);
     }
   };
 
@@ -218,7 +203,7 @@ export default function AlarmMonitor({ doses, markDoseTaken }) {
         </div>
 
         <p className="text-xs text-gray-500 mt-4 text-center">
-          Alarm will ring 3 times every 2 minutes until marked taken or dismissed.
+          Alarm plays for 30 seconds. Mark taken to stop immediately.
         </p>
       </div>
     </div>

@@ -1,6 +1,6 @@
 /**
  * Dawai Saathi - Alarm Service
- * Plays medicine reminder beep sounds using Web Audio API.
+ * Plays medicine reminder sounds using Web Audio API.
  * No external audio file required.
  */
 
@@ -9,16 +9,15 @@ const AudioContext =
 
 let audioContext = null;
 let audioInitialized = false;
+let alarmIntervalRef = null;
 
 /**
  * Initialize audio context - must be called after a user gesture (click/tap).
- * Call this once when the user first interacts with the page.
  */
 export function initAudio() {
   if (audioInitialized || !AudioContext) return;
   try {
     audioContext = new AudioContext();
-    // Resume if suspended (browsers often start in suspended state)
     if (audioContext.state === 'suspended') {
       audioContext.resume();
     }
@@ -44,7 +43,11 @@ function ensureAudioContext() {
   return audioContext;
 }
 
-function playBeep(frequency = 880, duration = 0.4, volume = 0.3) {
+/**
+ * Play a single pleasant beep.
+ * Uses a sine wave with gentle attack/decay for a nicer sound.
+ */
+function playBeep(frequency = 880, duration = 0.3, volume = 0.25) {
   const ctx = ensureAudioContext();
   if (!ctx) {
     console.warn('[Alarm] No audio context available');
@@ -58,11 +61,13 @@ function playBeep(frequency = 880, duration = 0.4, volume = 0.3) {
   oscillator.connect(gainNode);
   gainNode.connect(ctx.destination);
 
+  // Gentle sine wave for pleasant sound
   oscillator.type = 'sine';
   oscillator.frequency.setValueAtTime(frequency, now);
-  oscillator.frequency.exponentialRampToValueAtTime(frequency * 0.5, now + duration);
 
-  gainNode.gain.setValueAtTime(volume, now);
+  // Gentle attack and decay to avoid clicks
+  gainNode.gain.setValueAtTime(0, now);
+  gainNode.gain.linearRampToValueAtTime(volume, now + 0.02);
   gainNode.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
   oscillator.start(now);
@@ -70,24 +75,79 @@ function playBeep(frequency = 880, duration = 0.4, volume = 0.3) {
 }
 
 /**
- * Play a 3-beep alarm sequence (high-low-high)
- * Returns a promise that resolves when all beeps complete
+ * Play a pleasant 3-tone rising arpeggio (C-E-G) for acknowledgement.
  */
-export function playAlarmSequence() {
-  return new Promise((resolve) => {
-    ensureAudioContext();
-    playBeep(880, 0.4, 0.4);
-    setTimeout(() => playBeep(660, 0.5, 0.4), 500);
-    setTimeout(() => playBeep(1000, 0.6, 0.4), 1000);
-    setTimeout(resolve, 1700);
+export function playAckBeep() {
+  const ctx = ensureAudioContext();
+  if (!ctx) return;
+  const now = ctx.currentTime;
+
+  [523, 659, 784].forEach((freq, i) => {
+    const oscillator = ctx.createOscillator();
+    const gainNode = ctx.createGain();
+    oscillator.connect(gainNode);
+    gainNode.connect(ctx.destination);
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(freq, now + i * 0.08);
+    gainNode.gain.setValueAtTime(0, now + i * 0.08);
+    gainNode.gain.linearRampToValueAtTime(0.2, now + i * 0.08 + 0.02);
+    gainNode.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.3);
+    oscillator.start(now + i * 0.08);
+    oscillator.stop(now + i * 0.08 + 0.3);
   });
 }
 
 /**
- * Play a single acknowledgement beep (confirmation sound)
+ * Play a continuous pleasant alarm for the specified duration (default 30 seconds).
+ * Uses an alternating two-tone pattern (like a gentle medical alarm) that's
+ * attention-grabbing but not harsh.
+ *
+ * Returns a promise that resolves when the alarm finishes.
  */
-export function playAckBeep() {
-  playBeep(1200, 0.2, 0.2);
+export function playContinuousAlarm(durationSeconds = 30) {
+  return new Promise((resolve) => {
+    ensureAudioContext();
+
+    // Two-tone alternating pattern: 880Hz (A5) and 660Hz (E5)
+    // Each tone plays for 0.5 seconds, alternating
+    const tone1Freq = 880;
+    const tone2Freq = 660;
+    const toneDuration = 0.5; // seconds per tone
+    const intervalMs = toneDuration * 1000;
+    const endTime = Date.now() + durationSeconds * 1000;
+
+    let toneIndex = 0;
+
+    const playNextTone = () => {
+      if (Date.now() >= endTime) {
+        resolve();
+        return;
+      }
+
+      const freq = toneIndex % 2 === 0 ? tone1Freq : tone2Freq;
+      playBeep(freq, toneDuration, 0.3);
+      toneIndex++;
+
+      const remaining = endTime - Date.now();
+      if (remaining > 0) {
+        alarmIntervalRef = setTimeout(playNextTone, intervalMs);
+      } else {
+        resolve();
+      }
+    };
+
+    playNextTone();
+  });
+}
+
+/**
+ * Stop any currently playing continuous alarm.
+ */
+export function stopContinuousAlarm() {
+  if (alarmIntervalRef) {
+    clearTimeout(alarmIntervalRef);
+    alarmIntervalRef = null;
+  }
 }
 
 /**
@@ -114,4 +174,4 @@ export function showNotification(title, body) {
   }
 }
 
-export default { playAlarmSequence, playAckBeep, requestPermission: requestNotificationPermission, showNotification, initAudio };
+export default { playContinuousAlarm, stopContinuousAlarm, playAckBeep, requestPermission: requestNotificationPermission, showNotification, initAudio };
