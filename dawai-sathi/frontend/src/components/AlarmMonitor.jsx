@@ -3,9 +3,11 @@
  * Monitors pending medicine doses.
  *
  * Behavior:
- * - Checks every 30 seconds for doses where scheduled time is NOW (within 5 min window)
+ * - Checks every 30 seconds for doses where scheduled time is due
+ * - Alarm window: 5 minutes BEFORE to 30 minutes AFTER scheduled time
+ *   Example: 2:00 PM dose → alarm from 1:55 PM to 2:30 PM
  * - When a dose is due, plays a continuous pleasant alarm for 30 seconds
- * - Doses older than 15 minutes past scheduled time are treated as MISSED - no alarm, just a warning
+ * - Doses older than 30 minutes past scheduled time are treated as MISSED - no alarm, just a warning
  * - Shows a non-blocking warning banner for missed medicines
  * - Stops alarm when dose is marked taken or user dismisses
  */
@@ -23,10 +25,11 @@ import {
 
 const ALARM_CHECK_INTERVAL = 30 * 1000; // Check every 30 seconds
 const ALARM_DURATION_SECONDS = 30; // Alarm plays for 30 seconds
-// Only alarm for doses due within ±5 minutes of scheduled time
-const ALARM_WINDOW_MINUTES = 5;
-// Doses older than 15 minutes past due are considered missed (no alarm)
-const MISSED_WINDOW_MINUTES = 15;
+// Alarm window: 5 minutes BEFORE to 30 minutes AFTER scheduled time
+const ALARM_START_MINUTES_BEFORE = 5;
+const ALARM_END_MINUTES_AFTER = 30;
+// Doses older than 30 minutes past due are considered missed (no alarm)
+const MISSED_WINDOW_MINUTES = 30;
 
 export default function AlarmMonitor({ doses, markDoseTaken }) {
   const [ringing, setRinging] = useState(null); // dose object currently ringing
@@ -75,8 +78,10 @@ export default function AlarmMonitor({ doses, markDoseTaken }) {
     const now = new Date().toISOString();
     const nowTime = new Date(now);
 
-    const alarmStart = nowTime.getTime() - ALARM_WINDOW_MINUTES * 60 * 1000;
-    const alarmEnd = nowTime.getTime() + ALARM_WINDOW_MINUTES * 60 * 1000;
+    // Alarm window: 5 minutes BEFORE to 30 minutes AFTER scheduled time
+    // Example: 2:00 PM dose → alarm from 1:55 PM to 2:30 PM
+    const alarmStart = nowTime.getTime() - ALARM_START_MINUTES_BEFORE * 60 * 1000;
+    const alarmEnd = nowTime.getTime() + ALARM_END_MINUTES_AFTER * 60 * 1000;
     const missedThreshold = nowTime.getTime() - MISSED_WINDOW_MINUTES * 60 * 1000;
 
     // Find dose due NOW (within alarm window) → ring alarm
