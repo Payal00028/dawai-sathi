@@ -1,15 +1,12 @@
 /**
- * Dawai Saathi - Advanced Reset Medicine Lambda
+ * Dawai Saathi - Extract Medicine Lambda
  *
- * Multi-stage AI prescription extraction pipeline:
- *   Stage 1: Image preprocessing (rotation correction, perspective correction,
- *            shadow removal, noise reduction, contrast enhancement)
- *   Stage 2: OCR extraction (AWS Textract or Tesseract fallback)
- *   Stage 3: Vision AI understanding (Google Gemini 2.0 Flash)
+ * Triggered either by:
+ * 1. S3 OBJECT_CREATED after uploading a medicine strip/prescription photo.
+ * 2. API Gateway POST /medicines/extract with base64 JSON payload.
  *
- * Accepts:
- *   POST /medicines/extract with { imageBase64, contentType, fileName, memberId, householdId }
- *   S3 Object Created event for automatic processing
+ * Calls Google Gemini Vision for image-to-structured-extraction in a single call.
+ * Never guesses a dose.
  */
 
 const crypto = require("crypto");
@@ -20,10 +17,7 @@ const {
   PutObjectCommand,
 } = require("@aws-sdk/client-s3");
 const { DynamoDBClient } = require("@aws-sdk/client-dynamodb");
-const {
-  DynamoDBDocumentClient,
-  PutCommand,
-} = require("@aws-sdk/lib-dynamodb");
+const { DynamoDBDocumentClient, PutCommand } = require("@aws-sdk/lib-dynamodb");
 
 const s3 = new S3Client({});
 const dynamodb = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
@@ -32,7 +26,6 @@ const dynamodb = DynamoDBDocumentClient.from(new DynamoDBClient({}), {
 
 const TABLE_NAME = process.env.MEDICINES_TABLE;
 const PHOTOS_BUCKET = process.env.PHOTOS_BUCKET;
-const PROCESSED_BUCKET = process.env.PROCESSED_PHOTOS_BUCKET || process.env.PHOTOS_BUCKET;
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-2.0-flash-exp";
 
@@ -44,199 +37,71 @@ const CORS_HEADERS = {
 };
 
 function response(statusCode, body) {
-  return {
-    statusCode,
-    headers: CORS_HEADERS,
-    body: JSON.stringify(body),
-  };
+  return { statusCode, headers: CORS_HEADERS, body: JSON.stringify(body) };
 }
-
-// ============================================================
-// STAGE 1: IMAGE PREPROCESSING (Python OpenCV via Lambda layer)
-// Since Lambda doesn't have OpenCV natively, we implement
-// preprocessing heuristics in Node.js for basic cases,
-// and delegate complex preprocessing to a separate Lambda layer
-// if available.
-// ============================================================
-
-function isLikelyImage(buffer) {
-  const magic = buffer.subarray(0, 4);
-  // JPEG: FF D8 FF
-  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
-  // PNG: 89 50 4E 47
-  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return "image/png";
-  // TIFF: 49 49 2A 00 or 4D 4D 00 2A
-  if (
-    (buffer[0] === 0x49 && buffer[1] === 0x49 && buffer[2] === 0x2a && buffer[3] === 0x00) ||
-    (buffer[0] === 0x4d && buffer[1] === 0x4d && buffer[2] === 0x00 && buffer[3] === 0x2a)
-  ) return "image/tiff";
-  // WEBP: RIFF....WEBP
-  if (buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0xff && buffer[3] === 0xfb) return "image/webp";
-  return null;
-}
-
-function estimateImageQuality(buffer) {
-  // Simple heuristics for image quality assessment
-  const size = buffer.length;
-  let quality = "good";
-  let issues = [];
-
-  if (size < 50 * 1024) {
-    quality = "low";
-    issues.push("File size is small (<50KB), image may be low resolution");
-  } else if (size < 200 * 1024) {
-    quality = "medium";
-    issues.push("Image resolution is moderate");
-  }
-
-  return { quality, issues };
-}
-
-async function preprocessImage(buffer, contentType) {
-  /*
-   * NOTE: True OpenCV preprocessing (perspective correction, shadow removal,
-   * deskewing) requires a Lambda layer with opencv-python-headless.
-   * 
-   * For now, we return the image as-is with metadata about recommended
-   * preprocessing. The actual image enhancement happens via Gemini Vision
-   * which is robust to rotation, lighting variations, and perspective.
-   *
-   * If you want full OpenCV preprocessing, add a Lambda layer:
-   *   layer = lambda.LayerVersion.fromLayerVersionArn(
-   *     'arn:aws:lambda:ap-south-1:xxxx:layer:opencv-python:1')
-   *   fn.addLayers([layer])
-   */
-  return {
-    originalBuffer: buffer,
-    processedBuffer: buffer, // No transformation - Gemini handles rotation/perspective
-    preprocessingApplied: ["none"],
-    detectedRotation: null,
-    qualityAssessment: estimateImageQuality(buffer),
-    contentType,
-    recommendedActions: [],
-  };
-}
-
-// ============================================================
-// STAGE 2: OCR EXTRACTION (Textract or Gemini fallback)
-// ============================================================
-
-async function extractTextWithOCR(imageBuffer, contentType) {
-  /*
-   * Option A: AWS Textract (recommended for production)
-   * Uncomment and configure if you have AWS Textract access:
-   *
-   * const textract = new TextractClient({});
-   * const result = await textract.send(new DetectDocumentTextCommand({
-   *   Document: { Bytes: imageBuffer }
-+   * }));
-   * const ocrText = result.Blocks.filter(b => b.BlockType === 'LINE')
-   *   .map(b => b.Text).join('\n');
-   *
-   * For now, we fall back to Gemini Vision for text extraction
-   * which handles handwritten text better than traditional OCR.
-   */
-
-  // Gemini can extract text from images directly
-  const textExtractionPrompt = `You are an OCR engine. Extract ALL text from this prescription image exactly as it appears. Preserve line breaks and spacing. Do not interpret or summarize - just transcribe. Output only the raw text.`;
-
-
-  const geminiResponse = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{
-          parts: [
-            { text: textExtractionPrompt },
-            { inlineData: { mimeType: contentType, data: imageBuffer.toString("base64") } },
-          ],
-        }],
-        generationConfig: { temperature: 0.1, maxOutputTokens: 2000 },
-      }),
-    }
-  );
-
-  if (!geminiResponse.ok) {
-    const errorText = await geminiResponse.text();
-    throw new Error(`Gemini OCR error: ${geminiResponse.status} ${errorText}`);
-  }
-
-  const geminiResult = await geminiResponse.json();
-  return geminiResult.candidates[0].content.parts[0].text || "";
-}
-
-// ============================================================
-// STAGE 3: VISION AI UNDERSTANDING (Gemini 2.0 Flash)
-// ============================================================
 
 const GEMINI_EXTRACTION_PROMPT = `
-You are an expert medical prescription analysis AI for Dawai Saathi, a family medicine management system.
+You are a medical text extraction assistant for Dawai Saathi, a family medicine manager.
+Your job: read a medicine strip or prescription image and extract structured medicine details.
 
-TASK: Analyze a prescription or medicine strip image and extract ALL medicine information with high precision.
+You are NOT a doctor. You must:
+- Never recommend a dose.
+- Never judge whether a combination is safe or unsafe.
+- Never invent a strength, timing, or ingredient that is not clearly visible.
+- Output valid JSON only (no markdown fences, no extra prose).
 
-CRITICAL RULES:
-1. NEVER invent or guess a dose, strength, timing, or ingredient that is not clearly visible.
-2. Output valid JSON ONLY - no markdown fences, no extra prose.
-3. If a field is unclear, set it to null and mark confidence "low".
-4. Always prefer accuracy over completeness.
-
-OUTPUT FORMAT:
+Output schema (JSON only):
 {
-  "medicines": [
-    {
-      "medicineName": string | null,
-      "brandName": string | null,
-      "strength": string | null,
-      "dosageForm": string | null,
-      "activeIngredients": string[],
-      "frequency": string | null,
-      "timesOfDay": string[],
-      "duration": string | null,
-      "instructions": string | null,
-      "prescribedBy": string | null
-    }
-  ],
+  "medicine": {
+    "medicineName": string | null,
+    "brandName": string | null,
+    "strength": string | null,
+    "dosageForm": string | null,
+    "activeIngredients": string[],
+    "frequency": string | null,
+    "timesOfDay": string[],
+    "duration": string | null,
+    "instructions": string | null,
+    "prescribedBy": string | null
+  },
   "confidence": {
-    "overall": 0.0-1.0,
     "medicineName": 0.0-1.0,
     "strength": 0.0-1.0,
-    "dosageForm": 0.0-1.0,
+    "activeIngredients": 0.0-1.0,
     "frequency": 0.0-1.0,
     "timesOfDay": 0.0-1.0,
-    "duration": 0.0-1.0,
-    "instructions": 0.0-1.0
+    "overall": 0.0-1.0
   },
   "flags": {
     "medicineName": "high" | "medium" | "low",
     "strength": "high" | "medium" | "low",
-    "dosageForm": "high" | "medium" | "low",
+    "activeIngredients": "high" | "medium" | "low",
     "frequency": "high" | "medium" | "low",
-    "timesOfDay": "high" | "medium" | "low",
-    "duration": "high" | "medium" | "low",
-    "instructions": "high" | "medium" | "low"
+    "timesOfDay": "high" | "medium" | "low"
   },
   "needsHumanReview": boolean,
   "uncertainFields": string[],
   "notes": string
-}
+};
 
-RULES:
-1. language detection: Handle both English and non-English prescriptions
-2. timesOfDay: Only include times explicitly visible (e.g., "08:00 AM", "8 PM"). Do NOT infer from frequency alone.
-3. activeIngredients: List ONLY ingredients clearly visible on the label
-4. frequency: Map "twice daily" to "twice daily", "once daily" to "once daily", etc.
-5. timesOfDay: Extract explicit times like "8:00 AM", "2:00 PM", "9:00 PM"
-6. duration: Extract treatment duration like "5 days", "1 week", "1 month"
-7. instructions: Extract usage instructions like "Take after food", "Before meals"
-8. For handwritten text: Be extra cautious, mark confidence lower if unclear
-9. For low-quality images: Add note in "notes" field about image quality
-10. needsHumanReview: true if any field confidence < 0.70 OR overall < 0.80
-11. uncertainFields: List field names with "low" confidence
+Rules:
+1. If a field is not clearly visible, set it to null (or empty array) and mark its confidence "low".
+2. needsHumanReview = true if any field is "low" OR overall < 0.70.
+3. uncertainFields = list of field names with "low" confidence.
+4. timesOfDay should only be populated when times are explicitly printed. Do not infer times from frequency alone.
+5. activeIngredients should list only what is printed on the strip/prescription.
+6. Append a safety note in "notes" if image quality is poor.
 `;
 
-async function callGeminiVision(imageBuffer, contentType) {
+function parseExtractionJson(rawText) {
+  const trimmed = String(rawText || "").trim();
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "");
+  return JSON.parse(unfenced);
+}
+
+async function callGeminiVision(imageBuffer) {
   const base64Image = imageBuffer.toString("base64");
 
   const geminiResponse = await fetch(
@@ -250,7 +115,7 @@ async function callGeminiVision(imageBuffer, contentType) {
             { text: GEMINI_EXTRACTION_PROMPT },
             {
               inlineData: {
-                mimeType: contentType,
+                mimeType: "image/jpeg",
                 data: base64Image,
               },
             },
@@ -258,7 +123,7 @@ async function callGeminiVision(imageBuffer, contentType) {
         }],
         generationConfig: {
           temperature: 0.1,
-          maxOutputTokens: 2000,
+          maxOutputTokens: 1000,
         },
       }),
     }
@@ -274,123 +139,103 @@ async function callGeminiVision(imageBuffer, contentType) {
   return parseExtractionJson(extractionText);
 }
 
-function parseExtractionJson(rawText) {
-  const trimmed = String(rawText || "").trim();
-  const unfenced = trimmed
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "");
-  return JSON.parse(unfenced);
-}
-
-// ============================================================
-// MAIN HANDLER
-// ============================================================
-
 async function runExtractionPipeline({ imageBuffer, imageS3Key, ocrText, memberId, householdId }) {
-  let processedImage;
-  let ocrTextResult = ocrText;
-  let processingNotes = [];
-
-  // STAGE 1: Image preprocessing
-  try {
-    const preprocessing = preprocessImage(imageBuffer, "image/jpeg");
-    processedImage = preprocessing.processedImage;
-    processingNotes.push(...preprocessing.processingNotes);
-  } catch (err) {
-    console.warn("Image preprocessing failed, using original:", error.message);
-    processedImage = imageBuffer;
-  }
-
-  // STAGE 2: OCR extraction (if no OCR text provided)
-  if (!ocrText) {
-    try {
-      ocrTextResult = await extractTextWithOCR(processedImage, "image/jpeg");
-      processingNotes.push("OCR text extracted from image");
-    } catch (err) {
-      console.warn("OCR extraction failed:", err.message);
-      ocrTextResult = "";
-    }
-  }
-
-  // STAGE 3: Vision AI understanding
   let extraction;
-  try {
-    extraction = await callGeminiVision(processedImage, "image/jpeg");
-  } catch (err) {
-    console.error("Gemini Vision error:", error.message);
-    throw new Error("Medicine extraction failed: " + error.message);
-  }
 
-  // STAGE 4: Build medicine items for DynamoDB
-  const results = [];
-  const now = new Date().toISOString();
+  if (ocrText) {
+    // OCR text provided directly (from /medicines/extract-text) — use Bedrock-style prompt with text
+    // For text-only input, we still call Gemini with the text as part of the prompt
+    const base64Image = null;
+    const textOnlyPrompt = GEMINI_EXTRACTION_PROMPT + "\n\nOCR TEXT:\n" + ocrText;
 
-  for (const med of extraction.medicines || []) {
-    const medicineId = crypto.randomUUID();
-
-    const medicineItem = {
-      medicineId,
-      memberId: memberId || "pending",
-      householdId: householdId || "pending",
-      name: med.medicineName || null,
-      brandName: med.medicine?.brandName || null,
-      strength: med.medicine?.strength || null,
-      dosageForm: med.medicine?.dosageForm || null,
-      activeIngredients: med.medicine?.activeIngredients || [],
-      frequency: med.medicine?.frequency || null,
-      timesOfDay: med.medicine?.timesOfDay || [],
-      duration: med.medicine?.duration || null,
-      instructions: med.medicine?.instructions || null,
-      prescribedBy: med.medicine?.prescribedBy || null,
-      imageS3Key: imageS3Key || null,
-      geminiExtraction: extraction,
-      confidenceScores: extraction.confidence || {},
-      fieldFlags: extraction.flags || {},
-      status: extraction.needsHumanReview ? "pending_review" : "confirmed",
-      confirmedBy: null,
-      confirmedAt: null,
-      createdAt: now,
-    };
-
-    await dynamodb.send(
-      new PutCommand({ TableName: TABLE_NAME, Item: medicineItem })
+    const geminiResponse = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: textOnlyPrompt },
+            ],
+          }],
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: 1000,
+          },
+        }),
+      }
     );
 
-    results.push({
-      medicineId,
-      status: medicineItem.status,
-      medicine: med.medicine || {},
-      needsHumanReview: Boolean(extraction.needsHumanReview),
-      uncertainFields: extraction.uncertainFields || [],
-      confidence: extraction.confidence || {},
-      flags: extraction.flags || {},
-      notes: extraction.notes || "",
-      message: extraction.needsHumanReview
-        ? "Please confirm the highlighted fields before scheduling."
-        : "Medicine extracted and ready for confirmation.",
-    });
+    if (!geminiResponse.ok) {
+      const errorText = await geminiResponse.text();
+      throw new Error(`Gemini API error: ${geminiResponse.status} ${errorText}`);
+    }
+
+    const geminiResult = await geminiResponse.json();
+    const extractionText = geminiResult.candidates[0].content.parts[0].text;
+    extraction = parseExtractionJson(extractionText);
+  } else {
+    // Image-based flow: Gemini Vision extracts directly from the image
+    extraction = await callGeminiVision(imageBuffer);
   }
 
+  // 3. Build medicine item for DynamoDB
+  const medicineId = crypto.randomUUID();
+  const now = new Date().toISOString();
+
+  const medicineItem = {
+    medicineId,
+    memberId: memberId || "pending",
+    householdId: householdId || "pending",
+    name: extraction.medicine?.medicineName || null,
+    brandName: extraction.medicine?.brandName || null,
+    strength: extraction.medicine?.strength || null,
+    dosageForm: extraction.medicine?.dosageForm || null,
+    activeIngredients: extraction.medicine?.activeIngredients || [],
+    frequency: extraction.medicine?.frequency || null,
+    timesOfDay: extraction.medicine?.timesOfDay || [],
+    duration: extraction.medicine?.duration || null,
+    instructions: extraction.medicine?.instructions || null,
+    prescribedBy: extraction.medicine?.prescribedBy || null,
+    imageS3Key: imageS3Key || null,
+    geminiExtraction: extraction,
+    confidenceScores: extraction.confidence || {},
+    fieldFlags: extraction.flags || {},
+    status: extraction.needsHumanReview ? "pending_review" : "confirmed",
+    confirmedBy: null,
+    confirmedAt: null,
+    createdAt: now,
+  };
+
+  await dynamodb.send(
+    new PutCommand({ TableName: TABLE_NAME, Item: medicineItem })
+  );
+
   return {
-    medicines: results,
-    totalMedicines: results.length,
-    needsHumanReview: results.some((r) => r.needsHumanReview),
-    processingNotes,
-    ocrText: ocrTextResult,
-    message: results.length > 0
-      ? "Medicines extracted successfully"
-      : "No medicines detected in the image. Please try again or enter manually.",
+    medicineId,
+    status: medicineItem.status,
+    medicine: extraction.medicine || {},
+    needsHumanReview: Boolean(extraction.needsHumanReview),
+    uncertainFields: extraction.uncertainFields || [],
+    confidence: extraction.confidence || {},
+    flags: extraction.flags || {},
+    notes: extraction.notes || "",
+    message: extraction.needsHumanReview
+      ? "Please confirm the highlighted fields before scheduling."
+      : "Medicine extracted and ready for confirmation.",
   };
 }
 
 exports.handler = async (event) => {
   try {
+    // Handle CORS preflight
     const httpMethod = event.httpMethod || event.requestContext?.http?.method;
     if (httpMethod === "OPTIONS") {
       return response(200, {});
     }
 
-    // Trigger 1: S3 Object Created
+    // Trigger 1: S3 OBJECT_CREATED event
     if (event.Records && event.Records[0] && event.Records[0].s3) {
       const record = event.Records[0];
       const bucket = record.s3.bucket.name;
@@ -398,6 +243,7 @@ exports.handler = async (event) => {
 
       console.log(`Processing s3://${bucket}/${key}`);
 
+      // Ignore Polly audio outputs stored in the same bucket
       if (key.startsWith("polly/") || /\.(mp3|wav|ogg)$/i.test(key)) {
         console.log(`Skipping non-image object: ${key}`);
         return response(200, { skipped: true, reason: "audio_object", key });
@@ -416,7 +262,7 @@ exports.handler = async (event) => {
       const householdId = metadata.householdid || "pending";
 
       const result = await runExtractionPipeline({
-        imageBuffer: imageBytes,
+        imageBuffer: Buffer.from(imageBytes),
         imageS3Key: key,
         memberId,
         householdId,
@@ -438,6 +284,7 @@ exports.handler = async (event) => {
       let imageS3Key = null;
 
       if (imageBase64) {
+        // Image-based flow
         const cleanedBase64 = String(imageBase64).replace(/^data:[^;]+;base64,/, "");
         imageBuffer = Buffer.from(cleanedBase64, "base64");
 
@@ -459,7 +306,7 @@ exports.handler = async (event) => {
           );
         }
       } else if (ocrText) {
-        // OCR text-only flow
+        // OCR text-only flow (from /medicines/extract-text) — go straight to Gemini with text
       } else {
         return response(400, { error: "imageBase64 or ocrText required" });
       }
