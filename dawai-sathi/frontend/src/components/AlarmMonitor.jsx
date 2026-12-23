@@ -26,6 +26,9 @@ export default function AlarmMonitor({ doses, markDoseTaken }) {
   const repeatRef = useRef(null);
   const beepCountRef = useRef(0);
   const maxBeeps = 3;
+  // Track doses marked taken in this session so alarm won't re-trigger
+  // even if parent hasn't refreshed the doses prop yet
+  const takenThisSessionRef = useRef(new Set());
 
   // Initialize audio context and notification permission on mount
   useEffect(() => {
@@ -44,6 +47,11 @@ export default function AlarmMonitor({ doses, markDoseTaken }) {
       if (repeatRef.current) clearInterval(repeatRef.current);
     };
   }, []);
+
+  // Clear taken session tracking when doses prop refreshes (new data from backend)
+  useEffect(() => {
+    takenThisSessionRef.current.clear();
+  }, [doses]);
 
   // Stop repeating alarm when dose is taken or dismissed
   useEffect(() => {
@@ -64,7 +72,10 @@ export default function AlarmMonitor({ doses, markDoseTaken }) {
 
     const pendingDose = doses.find(
       (d) =>
-        d.status !== 'taken' && d.scheduledTime && new Date(d.scheduledTime) <= new Date(now)
+        d.status !== 'taken' &&
+        !takenThisSessionRef.current.has(d.doseId || d.id) &&
+        d.scheduledTime &&
+        new Date(d.scheduledTime) <= new Date(now)
     );
 
     if (pendingDose) {
@@ -115,6 +126,8 @@ export default function AlarmMonitor({ doses, markDoseTaken }) {
 
   const markTakenAndStop = async (doseId) => {
     try {
+      // Mark as taken in this session immediately so alarm won't re-trigger
+      takenThisSessionRef.current.add(doseId);
       await markDoseTaken(doseId);
       playAckBeep();
     } catch (err) {
