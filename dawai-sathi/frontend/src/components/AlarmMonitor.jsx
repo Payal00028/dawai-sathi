@@ -62,13 +62,20 @@ export default function AlarmMonitor({ doses, markDoseTaken }) {
     if (ringing) return;
 
     const now = new Date().toISOString();
+    const nowTime = new Date(now);
+
+    // Only alarm for doses scheduled within the last 10 minutes.
+    // Older missed doses won't keep re-alarming indefinitely.
+    const ALARM_WINDOW_MINUTES = 10;
 
     const pendingDose = doses.find(
       (d) =>
         d.status !== 'taken' &&
         !takenThisSessionRef.current.has(d.doseId || d.id) &&
         d.scheduledTime &&
-        new Date(d.scheduledTime) <= new Date(now)
+        new Date(d.scheduledTime) <= nowTime &&
+        nowTime.getTime() - new Date(d.scheduledTime).getTime() <=
+          ALARM_WINDOW_MINUTES * 60 * 1000
     );
 
     if (pendingDose) {
