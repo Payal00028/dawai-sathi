@@ -483,25 +483,30 @@ export default function UploadScan() {
             </div>
             <span className="text-sm font-medium text-gray-500 uppercase tracking-wider">Step 1 of 3</span>
           </div>
-          <h2 className="text-2xl font-bold text-gray-900 mb-4">Upload Medicine Photo</h2>
+          <h2 className="text-2xl font-bold text-gray-900 mb-4">Add Medicine</h2>
           <p className="text-gray-600 mb-8 max-w-lg mx-auto">
-            Photograph a medicine strip or prescription. Local OCR extracts each medicine separately.
+            Choose how you want to add a medicine
           </p>
 
-          <div className="relative group" onClick={() => document.getElementById('file-input').click()}>
-            <input id="file-input" type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
-            <div className={`border-2 border-dashed rounded-2xl p-12 transition-all duration-200 ${file ? 'border-dawa-200 bg-dawa-50' : 'border-gray-300 bg-white hover:border-dawa-300'}`}>
+          {/* Two Options: Scan or Manual */}
+          <div className="grid md:grid-cols-2 gap-6 max-w-4xl mx-auto">
+            {/* Option 1: Scan */}
+            <div className="p-8 bg-gray-50 border-2 border-dashed border-gray-300 rounded-2xl hover:border-dawa-200 hover:bg-white transition-all cursor-pointer group" onClick={() => document.getElementById('file-input').click()}>
+              <input id="file-input" type="file" accept="image/*" onChange={handleFileChange} className="hidden" />
+              <div className="w-16 h-16 bg-dawa-100 rounded-xl flex items-center justify-center mx-auto mb-4 text-dawa-600 group-hover:scale-110 transition-transform">
+                <Camera className="w-8 h-8" />
+              </div>
+              <h4 className="text-lg font-bold text-gray-900 mb-2">Scan Prescription</h4>
+              <p className="text-sm text-gray-600 mb-4">
+                Upload a photo of your medicine strip or prescription. Local OCR extracts each medicine.
+              </p>
               {!file && (
-                <div className="space-y-3">
-                  <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-3 text-gray-400">
-                    <Camera className="w-8 h-8" />
-                  </div>
-                  <p className="text-sm font-medium text-gray-900">Choose photo</p>
-                  <p className="text-xs text-gray-500">JPG, PNG (max 5MB)</p>
-                </div>
+                <button type="button" className="btn-primary w-full flex items-center justify-center gap-2">
+                  <FileText className="w-4 h-4" /> Choose Photo
+                </button>
               )}
               {file && (
-                <div className="flex flex-col items-center gap-4">
+                <div className="flex flex-col items-center gap-4 pt-4">
                   <img src={previewUrl} alt="Preview" className="max-w-xs max-h-64 rounded-lg shadow-lg border border-gray-200" />
                   <div className="flex gap-2">
                     <button type="button" onClick={(e) => { e.stopPropagation(); handleRescan(); }} className="text-sm text-gray-600 hover:text-red-600 flex items-center gap-1">
@@ -513,6 +518,20 @@ export default function UploadScan() {
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Option 2: Manual */}
+            <div className="p-8 bg-white border-2 border-gray-200 rounded-2xl hover:border-dawa-200 hover:shadow-md transition-all cursor-pointer" onClick={() => setStep('manual')}>
+              <div className="w-16 h-16 bg-dawa-100 rounded-xl flex items-center justify-center mx-auto mb-4 text-dawa-600">
+                <Plus className="w-8 h-8" />
+              </div>
+              <h4 className="text-lg font-bold text-gray-900 mb-2">Write Manually</h4>
+              <p className="text-sm text-gray-600 mb-4">
+                Type in medicine details yourself — name, strength, timing, and dosage.
+              </p>
+              <button type="button" className="btn-primary w-full flex items-center justify-center gap-2">
+                <Plus className="w-4 h-4" /> Enter Medicine Details
+              </button>
             </div>
           </div>
         </div>
